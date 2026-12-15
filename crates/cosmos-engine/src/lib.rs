@@ -1,14 +1,21 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! `cosmos-engine` — ties the DSP, gaming and spatial crates into one real-time processor
+//! with a non-real-time controller, profiles and telemetry. Platform-independent: audio
+//! I/O lives in `cosmos-audio`.
+//!
+//! ```text
+//! interleaved N-ch in ─► layout map ─► Gaming (8 ch) ─► Binaural renderer ─► PEQ ─► gain ─► limiter ─► stereo out
+//! ```
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod control;
+pub mod profile;
+pub mod rt;
+pub mod telemetry;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use control::EngineController;
+pub use profile::{OutputParams, Profile};
+pub use rt::EngineRt;
+pub use telemetry::Telemetry;
+
+pub use cosmos_dsp as dsp;
+pub use cosmos_gaming as gaming;
+pub use cosmos_spatial as spatial;

@@ -145,7 +145,7 @@ impl LinkedDynamics {
             params,
             sample_rate,
             env: [env; MAX_CHANNELS],
-            floor: [NoiseFloor::new(sample_rate, 3.0); MAX_CHANNELS],
+            floor: [NoiseFloor::new(sample_rate, 2.0); MAX_CHANNELS],
             smooth: [sm; MAX_CHANNELS],
             gain_db: [0.0; MAX_CHANNELS],
         }

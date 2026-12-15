@@ -93,12 +93,18 @@ between virtual speakers) are exactly preserved. Default `λ = 0.75` in Competit
 
 ## 5. Noise-floor estimation (`noise_floor.rs`)
 
-Minimum-statistics style tracker on the smoothed level `L[n]` (dB):
+Minimum statistics (after Martin 2001, simplified): the floor is the minimum of the smoothed
+level `L[n]` (dB) over a sliding window `T_w` (2 s), tracked as the minimum of `S = 8`
+sub-window minima so it costs O(1) per sample and needs no allocation:
 ```
-if L < N:  N ← L                      (instant fall)
-else:      N ← N + r/fs               (slow rise, r = 3 dB/s default)
+cur_min ← min(cur_min, L)            (levels below −100 dBFS = digital silence are ignored)
+every T_w/S samples: push cur_min into ring of S, reset cur_min
+N = min(ring ∪ {cur_min})
 ```
-Robust to speech/music bursts, follows rising ambient beds within seconds.
+The floor falls immediately and rises at the latest one window after the bed gets louder.
+(An earlier "slow rise" tracker failed the hiss test: after digital silence it sat at −120 dB
+for ~15 s and the upward compressor lifted steady hiss by 9.6 dB. The window design fixes this
+and the regression test `noise_floor_not_amplified` guards it.)
 
 ## 6. Look-ahead limiter (`limiter.rs`)
 

@@ -118,6 +118,11 @@ impl BinauralRenderer {
         }
     }
 
+    /// Enable/disable HRTF rendering (disabled = ITU stereo downmix). Allocation-free.
+    pub fn set_enabled(&mut self, on: bool) {
+        self.enabled = on;
+    }
+
     /// Queue a new filter set (crossfaded in on the next block). Returns a set that the caller
     /// must drop off the audio thread, if one was displaced before it was ever used.
     pub fn set_filters(&mut self, f: Box<FilterSet>) -> Option<Box<FilterSet>> {
@@ -165,8 +170,10 @@ impl BinauralRenderer {
                 (0.0, 0.0)
             };
             self.out_read += 1;
-            out.set(0, i, l * self.out_gain);
-            out.set(1, i, r * self.out_gain);
+            // headroom gain only on the HRTF path; the downmix reference stays at unity
+            let g = if bypass_hrtf { 1.0 } else { self.out_gain };
+            out.set(0, i, l * g);
+            out.set(1, i, r * g);
         }
     }
 

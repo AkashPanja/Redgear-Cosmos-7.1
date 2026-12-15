@@ -743,6 +743,9 @@ dependencies = [
 name = "cosmos-engine"
 version = "0.1.0"
 dependencies = [
+ "cosmos-dsp",
+ "cosmos-gaming",
+ "cosmos-spatial",
  "rtrb",
  "serde",
  "serde_json",
@@ -755,6 +758,10 @@ version = "0.1.0"
 [[package]]
 name = "cosmos-gaming"
 version = "0.1.0"
+dependencies = [
+ "cosmos-dsp",
+ "serde",
+]
 
 [[package]]
 name = "cosmos-spatial"

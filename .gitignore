@@ -1,0 +1,6 @@
+target/
+*.7z
+/legacy/
+*.wav
+!assets/**/*.wav
+/out/

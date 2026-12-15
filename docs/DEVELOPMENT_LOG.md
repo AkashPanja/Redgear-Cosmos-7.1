@@ -113,8 +113,16 @@ fixed. Mistakes are kept here on purpose, because several of them changed the de
   * no drivers;
   * backs up `%APPDATA%\Cosmos` on install and uninstall;
   * asks before deleting settings.
-* The Inno Setup compiler is not available in the Linux build container, so the installer
-  script must be compiled on Windows.
+* The cross-build succeeded:
+  * `cosmos.exe` is 27 MB and `cosmos-cli.exe` is 7.8 MB (release, x86_64-pc-windows-gnu);
+  * the portable zip is 13 MB;
+  * both executables import only Windows system DLLs (no MinGW runtime DLLs to ship).
+* Not yet verified:
+  * the Windows binaries have not been run, because neither Windows nor Wine is available
+    in the build container;
+  * the Inno Setup compiler is not available here either, so the installer script must be
+    compiled on Windows.
+* The GUI was verified on Linux under Xvfb: all six tabs render without errors.
 
 ## Known open items
 

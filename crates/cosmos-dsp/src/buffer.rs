@@ -47,6 +47,14 @@ impl PlanarBuffer {
         &mut self.data[s..s + self.frames]
     }
 
+    /// Mutable access to two different channels at once (`a < b`).
+    pub fn pair_mut(&mut self, a: usize, b: usize) -> (&mut [f32], &mut [f32]) {
+        assert!(a < b && b < self.channels);
+        let (cap, n) = (self.capacity, self.frames);
+        let (lo, hi) = self.data.split_at_mut(b * cap);
+        (&mut lo[a * cap..a * cap + n], &mut hi[..n])
+    }
+
     /// Sample accessor (channel, frame).
     #[inline]
     pub fn get(&self, c: usize, i: usize) -> f32 {

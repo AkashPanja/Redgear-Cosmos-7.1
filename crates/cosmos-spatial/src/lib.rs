@@ -1,14 +1,16 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! `cosmos-spatial` — HRTF loading, HRIR preparation and multichannel binaural rendering.
+//! See `docs/DSP_MATHEMATICS.md §10–11`.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+// libmysofa needs zlib (inflate); referencing the crate makes rustc link it after libmysofa.
+use libz_sys as _;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub mod convolver;
+pub mod hrir_prep;
+pub mod layout;
+pub mod renderer;
+pub mod sofa;
+pub mod spectral;
+
+pub use layout::{Speaker, SpatialParams, SPEAKERS};
+pub use renderer::BinauralRenderer;
+pub use sofa::HrirDataset;

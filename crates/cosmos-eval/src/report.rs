@@ -9,12 +9,14 @@ use crate::systems;
 pub struct Options {
     pub step_deg: f32,
     pub bench_seconds: f32,
-    pub footstep_az: Vec<f32>,
+    /// (azimuth, footstep peak dBFS)
+    pub footsteps: Vec<(f32, f32)>,
+    pub ablation: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { step_deg: 10.0, bench_seconds: 10.0, footstep_az: vec![-140.0, 115.0] }
+        Self { step_deg: 10.0, bench_seconds: 10.0, footsteps: vec![(-140.0, -32.0), (-140.0, -24.0), (115.0, -28.0)], ablation: true }
     }
 }
 
@@ -52,32 +54,51 @@ pub fn run(opt: &Options, mut progress: impl FnMut(&str)) -> String {
     let _ = writeln!(md, "\n<details><summary>Per-target predictions (matched listener, target→predicted, compass degrees)</summary>\n\n| System | Targets |\n|---|---|\n{detail}\n</details>\n");
 
     // 2. footsteps
-    for &az in &opt.footstep_az {
-        let _ = writeln!(md, "\n## 2. Footstep masking scenario — footsteps at {az:.0}°\n");
-        let _ = writeln!(md, "6 s scene: decorrelated pink ambience (−45 dBFS/ch), two explosions (front, −6 dBFS peak + LFE), five gunshots (front-right, −10 dBFS), 13 footsteps (−32 dBFS peak) at {az:.0}°. FMR = footstep-to-masker energy ratio at the ears in 100 ms windows after each footstep onset (phase-inversion separation). FMR is a ratio and does not improve just by playing louder.\n");
-        let _ = writeln!(md, "| System | FMR 1–6 kHz | FMR broadband | FMR 1–6 kHz, during loud events | Footstep predicted az (matched / different) | Footstep ITD | Footstep ILD 2–8 kHz | Mix RMS | Mix peak | Separation residual |");
-        let _ = writeln!(md, "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    let header = |md: &mut String| {
+        let _ = writeln!(md, "| System | FMR 1–6 kHz | FMR broadband | FMR 1–6 kHz, ambience only | FMR 1–6 kHz, during loud events | Footstep predicted az (matched / different) | Footstep ITD | Footstep ILD 2–8 kHz | Footstep level re mix | Mix RMS | Mix peak | Separation residual |");
+        let _ = writeln!(md, "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    };
+    let row = |md: &mut String, label: &str, r: &FootstepResult| {
+        let ild = if r.step_ild_db.abs() > 40.0 { format!("{}∞ (one ear silent)", if r.step_ild_db > 0.0 { "+" } else { "−" }) } else { format!("{:+.1} dB", r.step_ild_db) };
+        let _ = writeln!(
+            md,
+            "| {} | {:+.1} dB | {:+.1} dB | {:+.1} dB | {:+.1} dB | {:.0}° / {:.0}° | {:+.0} µs | {} | {:+.1} dB | {:.1} dBFS | {:.1} dBFS | {:.0} dB |",
+            label, r.fmr_band_db, r.fmr_broad_db, r.fmr_quiet_db, r.fmr_loud_db, r.step_pred_matched, r.step_pred_perturbed, r.step_itd_us, ild, r.step_re_mix_db, r.out_rms_db, r.out_peak_db, r.sep_residual_db
+        );
+    };
+    for (i, &(az, lvl)) in opt.footsteps.iter().enumerate() {
+        let _ = writeln!(md, "\n## 2.{} Footstep masking scenario — footsteps at {az:.0}°, {lvl:.0} dBFS peak\n", i + 1);
+        if i == 0 {
+            let _ = writeln!(md, "6 s scene: decorrelated pink ambience (−45 dBFS RMS per channel), two explosions (front, −6 dBFS peak + LFE), five gunshots (front-right, −10 dBFS peak), 13 synthetic footsteps (heel thump + 2–6 kHz scuff). FMR = footstep-to-masker energy ratio at the two ears in the 100 ms after each footstep onset; footstep and masker are separated with the phase-inversion method. FMR is a ratio and cannot improve by playing louder. *Footstep level re mix* = footstep power in its windows relative to the average power of the whole output: it shows how loud steps are once the listener has set the volume for the overall mix (loudness-range effect of the dynamics stages). *Separation residual* is the error of that separation in the footstep windows: about −10 dB means FMR values of processed systems carry roughly ±1 dB uncertainty.\n");
+        }
+        header(&mut md);
         for s in &systems {
-            progress(&format!("footsteps {az}: {}", s.label));
-            let r = footstep_eval(&s.profile, &models, az);
-            let _ = writeln!(
-                md,
-                "| {} | {:+.1} dB | {:+.1} dB | {:+.1} dB | {:.0}° / {:.0}° | {:+.0} µs | {:+.1} dB | {:.1} dBFS | {:.1} dBFS | {:.0} dB |",
-                s.label, r.fmr_band_db, r.fmr_broad_db, r.fmr_loud_db, r.step_pred_matched, r.step_pred_perturbed, r.step_itd_us, r.step_ild_db, r.out_rms_db, r.out_peak_db, r.sep_residual_db
-            );
+            progress(&format!("footsteps {az}/{lvl}: {}", s.label));
+            let r = footstep_eval(&s.profile, &models, az, lvl);
+            row(&mut md, s.label, &r);
+        }
+    }
+    if opt.ablation {
+        let (az, lvl) = opt.footsteps[0];
+        let _ = writeln!(md, "\n## 2.{} Ablation — contribution of each stage (footsteps at {az:.0}°, {lvl:.0} dBFS)\n", opt.footsteps.len() + 1);
+        header(&mut md);
+        for (label, p) in systems::ablations() {
+            progress(&format!("ablation: {label}"));
+            let r = footstep_eval(&p, &models, az, lvl);
+            row(&mut md, label, &r);
         }
     }
 
     // 3. CPU
     let _ = writeln!(md, "\n## 3. CPU cost (single thread, {} s of 8-ch pink noise, 48 kHz)\n", opt.bench_seconds);
     let _ = writeln!(md, "Measured on the evaluation machine: `{}` logical CPUs, {} build. Windows numbers will differ; measure with `cosmos-cli bench`.\n", std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0), if cfg!(debug_assertions) { "debug" } else { "release" });
-    let _ = writeln!(md, "| System | Host block | Average load | Worst callback | Engine latency |");
-    let _ = writeln!(md, "|---|---:|---:|---:|---:|");
+    let _ = writeln!(md, "| System | Host block | Average load (one core) | 99.9th pct callback / deadline | Worst callback / deadline | Engine latency |");
+    let _ = writeln!(md, "|---|---:|---:|---:|---:|---:|");
     for s in &systems {
         for hb in [128usize, 480] {
             progress(&format!("bench {} @{hb}", s.label));
             let b = bench(&s.profile, 48_000.0, hb, opt.bench_seconds);
-            let _ = writeln!(md, "| {} | {} | {:.1}% | {:.0}% | {:.2} ms |", s.label, hb, b.realtime_load * 100.0, b.worst_callback_load * 100.0, b.latency_ms);
+            let _ = writeln!(md, "| {} | {} | {:.1}% | {:.0}% | {:.0}% | {:.2} ms |", s.label, hb, b.realtime_load * 100.0, b.p999_callback_load * 100.0, b.worst_callback_load * 100.0, b.latency_ms);
         }
     }
     md

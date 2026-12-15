@@ -33,3 +33,29 @@ pub fn all() -> Vec<System> {
         System { key: "competitive", label: "Cosmos Competitive", note: "Competitive FPS preset", profile: Profile::preset(GamingPreset::CompetitiveFps) },
     ]
 }
+
+/// Stage-by-stage variants of the Competitive preset (for the ablation table).
+pub fn ablations() -> Vec<(&'static str, Profile)> {
+    use cosmos_engine::dsp::multiband::MultibandParams;
+    use cosmos_engine::dsp::stationary::StationaryParams;
+    let comp = Profile::preset(GamingPreset::CompetitiveFps);
+    let custom = |f: &dyn Fn(&mut Profile)| {
+        let mut p = comp.clone();
+        p.gaming.preset = GamingPreset::Custom;
+        p.gaming.use_advanced = true;
+        p.gaming.advanced = comp.gaming.derived();
+        p.gaming.advanced_ambience = comp.gaming.derived_ambience();
+        f(&mut p);
+        p
+    };
+    let mut spatial_only = comp.clone();
+    spatial_only.gaming.enabled = false;
+    vec![
+        ("Competitive spatial settings only (no gaming stage)", spatial_only),
+        ("+ ambience suppression only (6 dB)", custom(&|p| p.gaming.advanced = MultibandParams { enabled: false, ..Default::default() })),
+        ("+ multiband only (no ambience suppression)", custom(&|p| p.gaming.advanced_ambience = StationaryParams { enabled: false, ..p.gaming.advanced_ambience })),
+        ("full Competitive, transient emphasis off", custom(&|p| p.gaming.advanced.transient.iter_mut().for_each(|t| t.enabled = false))),
+        ("full Competitive, upward compression off", custom(&|p| p.gaming.advanced.dynamics.iter_mut().for_each(|d| d.up_enabled = false))),
+        ("full Competitive", comp.clone()),
+    ]
+}

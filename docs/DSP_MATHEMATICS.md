@@ -215,4 +215,47 @@ simplified, *not* a validated perceptual model):
   wrong hemisphere relative to the interaural axis), lateral error.
 * Because the "listener" templates are an HRTF set, a renderer using the *same* set is a
   matched-listener upper bound. To approximate a different listener, templates are also
-  built from a spectrally perturbed copy (random ±3 dB 1/3-octave deviations above 4 kHz).
+  built from a spectrally perturbed copy (random ±3 dB 1/6-octave deviations above 4 kHz).
+
+## 13. STFT ambience (stationary-component) suppression (`stationary.rs`)
+
+Why it exists: every gain stage in §4–8 applies *one* gain to a whole band of a channel.
+When a footstep and steady background (rain, wind, engine, crowd) share a band at the same
+instant, such a gain moves both together, and the footstep-to-background ratio inside the band
+does not change. The evaluation confirmed this: the multiband stage improved loudness range
+but not the simultaneous in-band ratio. Changing that ratio needs a method that can tell the
+two apart within a band, and the usable difference is **stationarity**.
+
+* STFT: N = 256, hop H = 64 (75 % overlap), √Hann analysis and synthesis windows. Σ w² = 2 at
+  this overlap, so the synthesis scale is 1/(2N) with the unnormalised inverse FFT. At unity
+  gain the stage is an exact delay of N = 256 samples (5.3 ms at 48 kHz), which is verified
+  by a test.
+* Per channel c and bin k: `P = |X|²`, fast average P_f (τ = 4 ms) and slow average P_s
+  (τ = 40 ms), both one-pole at the frame rate f_s/H.
+* Floor by minimum statistics (Martin 2001, simplified). F is the minimum of P_s over a
+  1.5 s window, kept as 6 sub-window minima. The floor falls at once and rises after at most
+  one window. It is clamped to ≥ 10⁻⁸, about −100 dBFS bin power, so digital silence cannot
+  pull it to zero (the same failure mode found and fixed in §5).
+* The decision uses a 3-bin average, which lowers the variance:
+  `γ = P̄_f / (B·F̄)`. B = 2 (3 dB) is the measured ratio of mean power to minimum-statistics
+  floor for stationary noise, calibrated in a test so that noise sits at γ ≈ 1.
+* Gain is a Wiener law on the a-priori SNR `ξ = s·max(γ−1, 0)`, with s set by the
+  sensitivity: `G = max(ξ/(1+ξ), 10^(−D/20))`, where D is the depth (Competitive 6 dB,
+  Natural 3 dB). An earlier linear dB ramp between SNR thresholds attenuated moderate-SNR
+  footstep bins by several dB. The Wiener law keeps them within ≈ 0.2 dB (test:
+  `attenuates_stationary_keeps_onsets`, which gives −5.8 dB on a steady bed and −0.2 dB on a
+  +15 dB burst).
+* Smoothing: G opens instantly and closes with a 90 ms release, which suppresses "musical
+  noise" and keeps step tails. The depth itself is smoothed with τ = 50 ms, so enabling and
+  disabling is click-free.
+* Gains are real, non-negative and ≤ 1, applied identically to both components of the
+  complex bin. Phase, and therefore ITD and onset timing, is untouched. Per-channel depth
+  uses the gaming channel weights (LFE = 0).
+* Range: 300 Hz–14 kHz. Below that the low-band ducker is responsible.
+* Limitation, measured: at very low footstep SNR (step energy about 10 dB under the
+  ambience in its window) part of the step is attenuated together with the background. The
+  net in-band gain there is +1.4 dB at 6 dB depth, compared with +4 dB at moderate SNR.
+  Spectral subtraction cannot separate what is below the floor.
+
+The stage always runs, even in bypass (at depth 0 it is a pure delay). This keeps the engine
+latency constant, so toggling presets never causes a time jump.

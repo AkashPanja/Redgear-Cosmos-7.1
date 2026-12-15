@@ -71,9 +71,10 @@ impl EngineRt {
         s
     }
 
-    /// Processing latency in frames (renderer block FIFO + limiter look-ahead).
+    /// Processing latency in frames (STFT ambience stage + renderer block FIFO + limiter
+    /// look-ahead). Constant for the life of the engine, whatever the profile.
     pub fn latency(&self) -> usize {
-        self.renderer.latency() + self.limiter.latency()
+        self.gaming.latency() + self.renderer.latency() + self.limiter.latency()
     }
 
     pub fn sample_rate(&self) -> f32 {
@@ -183,9 +184,7 @@ impl EngineRt {
     /// Process the 8-channel canonical buffer in `self.canon` into `self.out`.
     fn process_canonical_chunk(&mut self) {
         let bypass = self.profile.bypass;
-        if !bypass {
-            self.gaming.process(&mut self.canon);
-        }
+        self.gaming.process(&mut self.canon, !bypass);
         self.renderer.process(&self.canon, &mut self.out);
         if !bypass {
             self.eq.process(&mut self.out);
@@ -209,6 +208,7 @@ impl EngineRt {
             t.band_gain_db[b].store(if g == f32::MIN { 0.0 } else { g });
         }
         t.duck_db.store(m.duck_db);
+        t.ambience_db.store(self.gaming.ambience_db());
     }
 
     /// Process planar canonical 8-channel input directly (offline rendering / tests).

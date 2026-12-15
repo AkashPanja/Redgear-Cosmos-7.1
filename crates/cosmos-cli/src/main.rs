@@ -209,7 +209,7 @@ fn testsignals(args: &mut Args) -> Result<()> {
     }
     write_wav(&dir.join("rotation_10deg_7.1.wav"), fs, 8, &interleave(&rot))?;
     // 3. footstep masking scene (footsteps behind-left)
-    let (m, fsteps, _) = cosmos_eval::scenario::footstep_scene(-140.0, &speaker_az);
+    let (m, fsteps, _) = cosmos_eval::scenario::footstep_scene(-140.0, -30.0, &speaker_az);
     let mix: [Vec<f32>; 8] = std::array::from_fn(|c| m[c].iter().zip(&fsteps[c]).map(|(a, b)| a + b).collect());
     write_wav(&dir.join("footsteps_rear_left_scene_7.1.wav"), fs, 8, &interleave(&mix))?;
     // 4. sweep on FL (frequency response checks)
@@ -229,7 +229,8 @@ fn eval(args: &mut Args) -> Result<()> {
     if quick {
         opt.step_deg = 30.0;
         opt.bench_seconds = 2.0;
-        opt.footstep_az = vec![-140.0];
+        opt.footsteps = vec![(-140.0, -32.0)];
+        opt.ablation = false;
     }
     let t0 = std::time::Instant::now();
     let md = cosmos_eval::report::run(&opt, |s| eprintln!("[{:6.1}s] {s}", t0.elapsed().as_secs_f32()));

@@ -84,7 +84,7 @@ pub fn localization_sweep(profile: &Profile, models: &ListenerModels, step_deg: 
 }
 
 /// The footstep-masking scene (planar 8 ch, 6 s). Returns (masker, footsteps, onsets).
-pub fn footstep_scene(footstep_az: f32, speaker_az: &[f32; 8]) -> ([Vec<f32>; 8], [Vec<f32>; 8], Vec<usize>) {
+pub fn footstep_scene(footstep_az: f32, step_peak_db: f32, speaker_az: &[f32; 8]) -> ([Vec<f32>; 8], [Vec<f32>; 8], Vec<usize>) {
     let n = (6.0 * FS) as usize;
     let mut m: [Vec<f32>; 8] = Default::default();
     for (c, ch) in m.iter_mut().enumerate() {
@@ -113,7 +113,7 @@ pub fn footstep_scene(footstep_az: f32, speaker_az: &[f32; 8]) -> ([Vec<f32>; 8]
     let mut t = 0.3f32;
     let mut k = 0;
     while t < 5.7 {
-        let s = footstep(FS, 400 + k, -32.0);
+        let s = footstep(FS, 400 + k, step_peak_db);
         let at = (t * FS) as usize;
         add(&mut steps, &s, at, 1.0);
         onsets.push(at);
@@ -132,6 +132,11 @@ pub struct FootstepResult {
     pub fmr_broad_db: f32,
     /// FMR in windows that overlap loud events (explosion/gunfire tails)
     pub fmr_loud_db: f32,
+    /// FMR in the other windows (masker = steady ambience only)
+    pub fmr_quiet_db: f32,
+    /// footstep power in its windows (broadband, both ears) relative to the mean power of the
+    /// whole output (dB)
+    pub step_re_mix_db: f32,
     /// output RMS (dBFS) of the full mix
     pub out_rms_db: f32,
     /// output peak (dBFS)
@@ -165,8 +170,8 @@ fn window_energy(x: &[f32], onsets: &[usize], len: usize, sel: &dyn Fn(usize) ->
         .sum()
 }
 
-pub fn footstep_eval(profile: &Profile, models: &ListenerModels, footstep_az: f32) -> FootstepResult {
-    let (m, f, onsets) = footstep_scene(footstep_az, &profile.spatial.speaker_az);
+pub fn footstep_eval(profile: &Profile, models: &ListenerModels, footstep_az: f32, step_peak_db: f32) -> FootstepResult {
+    let (m, f, onsets) = footstep_scene(footstep_az, step_peak_db, &profile.spatial.speaker_az);
     let mix = |s: f32| -> [Vec<f32>; 8] { std::array::from_fn(|c| m[c].iter().zip(&f[c]).map(|(a, b)| a + s * b).collect()) };
     let yp = render(profile, &mix(1.0), FS, 256);
     let ym = render(profile, &mix(-1.0), FS, 256);
@@ -203,6 +208,8 @@ pub fn footstep_eval(profile: &Profile, models: &ListenerModels, footstep_az: f3
     let fmr_band_db = ratio(Some((1000.0, 6000.0)), &all);
     let fmr_broad_db = ratio(None, &all);
     let fmr_loud_db = ratio(Some((1000.0, 6000.0)), &loud);
+    let quiet = |o: usize| !loud(o);
+    let fmr_quiet_db = ratio(Some((1000.0, 6000.0)), &quiet);
 
     // localisation of the separated footsteps: concatenate the footstep windows
     let seg = (0.12 * FS) as usize;
@@ -214,10 +221,15 @@ pub fn footstep_eval(profile: &Profile, models: &ListenerModels, footstep_az: f3
         rms_db(&bl) - rms_db(&br)
     };
     let both: Vec<f32> = yp[0].iter().chain(&yp[1]).copied().collect();
+    let step_pow = (0..2).map(|e| window_energy(&fh[e], &onsets, win, &all)).sum::<f64>() / (2 * onsets.len() * win) as f64;
+    let mix_pow = both.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / both.len() as f64;
+    let step_re_mix_db = (10.0 * (step_pow / mix_pow.max(1e-30)).log10()) as f32;
     FootstepResult {
         fmr_band_db,
         fmr_broad_db,
         fmr_loud_db,
+        fmr_quiet_db,
+        step_re_mix_db,
         out_rms_db: rms_db(&both),
         out_peak_db: 20.0 * both.iter().fold(0.0f32, |a, v| a.max(v.abs())).max(1e-9).log10(),
         step_pred_matched: loc::predict(&feat, &models.matched).0,

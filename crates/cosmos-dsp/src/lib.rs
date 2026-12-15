@@ -18,6 +18,7 @@ pub mod meter;
 pub mod multiband;
 pub mod noise_floor;
 pub mod peq;
+pub mod stationary;
 pub mod transient;
 pub mod util;
 

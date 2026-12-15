@@ -27,6 +27,8 @@ pub struct Telemetry {
     /// Gain applied by the gaming processor, per band (max over channels, dB).
     pub band_gain_db: [AtomicF32; 3],
     pub duck_db: AtomicF32,
+    /// Average STFT ambience attenuation (dB, ≤ 0).
+    pub ambience_db: AtomicF32,
     pub limiter_gr_db: AtomicF32,
     /// DSP time / real-time budget of the last callback (0…1+).
     pub cpu_load: AtomicF32,

@@ -10,6 +10,10 @@
 //!   upward spread of masking from explosions.
 //! * MID/HIGH: noise-floor-gated upward compression (lifts quiet events, not hiss) and
 //!   downward compression of loud events; HIGH also gets onset (transient) emphasis.
+//! * Ambience suppression (STFT, `cosmos_dsp::stationary`): bins that stay near their
+//!   long-term floor (rain, wind, engine hum, crowd) are lowered by up to 6 dB; bins with onsets
+//!   pass unchanged. This is the only stage that improves the footstep-to-background ratio
+//!   *inside* a band at the same instant (a band gain lifts the step and the background equally).
 //! * Gains are linked across channels (`link`, default 0.8) so the game's panning is kept.
 //!
 //! What it cannot do: identify footsteps. A mixed game stream has no semantic labels; reloads,
@@ -22,6 +26,7 @@ use cosmos_dsp::dynamics::DynamicsParams;
 use cosmos_dsp::multiband::{Multiband, MultibandMeters, MultibandParams};
 use cosmos_dsp::transient::TransientParams;
 use cosmos_dsp::ducker::DuckerParams;
+use cosmos_dsp::stationary::{StationaryParams, StationarySuppressor};
 use cosmos_dsp::{PlanarBuffer, MAX_CHANNELS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +76,8 @@ pub struct GamingParams {
     /// Explicit band settings; used verbatim when `preset == Custom && use_advanced`.
     pub use_advanced: bool,
     pub advanced: MultibandParams,
+    /// Explicit ambience-suppression settings (Custom + advanced).
+    pub advanced_ambience: StationaryParams,
 }
 
 impl Default for GamingParams {
@@ -86,8 +93,10 @@ impl Default for GamingParams {
             channel_weight: [1.0, 1.0, 0.6, 0.0, 1.0, 1.0, 1.0, 1.0],
             use_advanced: false,
             advanced: MultibandParams::default(),
+            advanced_ambience: StationaryParams::default(),
         };
         p.advanced = p.derived();
+        p.advanced_ambience = p.derived_ambience();
         p
     }
 }
@@ -97,6 +106,7 @@ impl GamingParams {
         let (f, d) = preset.macros();
         let mut p = Self { preset, footstep_amount: f, dynamics_amount: d, ..Default::default() };
         p.advanced = p.derived();
+        p.advanced_ambience = p.derived_ambience();
         p
     }
 
@@ -157,6 +167,20 @@ impl GamingParams {
         }
     }
 
+    /// Ambience suppression derived from the footstep macro: up to 6 dB at full amount.
+    pub fn derived_ambience(&self) -> StationaryParams {
+        let f = self.footstep_amount.clamp(0.0, 1.0);
+        StationaryParams { enabled: f > 0.0, depth_db: 6.0 * f, ..Default::default() }
+    }
+
+    pub fn effective_ambience(&self) -> StationaryParams {
+        if self.preset == GamingPreset::Custom && self.use_advanced {
+            self.advanced_ambience
+        } else {
+            self.derived_ambience()
+        }
+    }
+
     /// Settings actually applied to the processor.
     pub fn effective(&self) -> MultibandParams {
         if self.preset == GamingPreset::Custom && self.use_advanced {
@@ -169,6 +193,8 @@ impl GamingParams {
 
 /// Real-time processor (8-channel, in place).
 pub struct GamingProcessor {
+    amb: StationarySuppressor,
+    amb_params: StationaryParams,
     mb: Multiband,
     enabled: bool,
     weights: [f32; MAX_CHANNELS],
@@ -176,7 +202,14 @@ pub struct GamingProcessor {
 
 impl GamingProcessor {
     pub fn new(sample_rate: f32, max_block: usize, params: &GamingParams) -> Self {
-        let mut s = Self { mb: Multiband::new(sample_rate, 8, max_block, params.effective()), enabled: params.enabled, weights: params.channel_weight };
+        let amb_params = params.effective_ambience();
+        let mut s = Self {
+            amb: StationarySuppressor::new(sample_rate, 8, amb_params),
+            amb_params,
+            mb: Multiband::new(sample_rate, 8, max_block, params.effective()),
+            enabled: params.enabled,
+            weights: params.channel_weight,
+        };
         s.set_params(params);
         s
     }
@@ -189,13 +222,35 @@ impl GamingProcessor {
             w[i] = p.channel_weight[i].clamp(0.0, 1.5);
         }
         self.weights = w;
+        self.amb.set_weights(&w);
+        self.amb_params = p.effective_ambience();
+        self.amb.set_params(self.amb_params);
         self.mb.set_params(p.effective());
     }
 
-    pub fn process(&mut self, buf: &mut PlanarBuffer) {
-        if self.enabled {
+    /// Fixed processing delay in samples (the STFT stage always runs, see [`Self::process`]).
+    pub fn latency(&self) -> usize {
+        self.amb.latency()
+    }
+
+    /// Process in place. `active == false` (engine bypass) or a disabled processor fades the
+    /// ambience stage to unity and skips the multiband stage; the STFT keeps running so the
+    /// latency never changes (no time jump when toggling).
+    pub fn process(&mut self, buf: &mut PlanarBuffer, active: bool) {
+        let on = active && self.enabled;
+        let want = if on { self.amb_params } else { StationaryParams { enabled: false, ..self.amb_params } };
+        if want.enabled != self.amb.params().enabled {
+            self.amb.set_params(want);
+        }
+        self.amb.process(buf);
+        if on {
             self.mb.process(buf, &self.weights);
         }
+    }
+
+    /// Current average ambience attenuation (dB, ≤ 0).
+    pub fn ambience_db(&self) -> f32 {
+        self.amb.meter_db
     }
 
     pub fn meters(&self) -> &MultibandMeters {
@@ -250,7 +305,7 @@ mod tests {
                     click_in = click_in.max(click.abs());
                 }
             }
-            g.process(&mut buf);
+            g.process(&mut buf, true);
             if blk > 300 {
                 for i in 0..480 {
                     click_out_bl = click_out_bl.max(buf.get(4, i).abs());
@@ -277,7 +332,7 @@ mod tests {
                 buf.set(0, i, 0.0003 * noise(&mut seed));
             }
             let e0: f64 = buf.ch(0).iter().map(|v| (v * v) as f64).sum();
-            g.process(&mut buf);
+            g.process(&mut buf, true);
             if blk > 250 {
                 ein += e0;
                 eout += buf.ch(0).iter().map(|v| (v * v) as f64).sum::<f64>();

@@ -712,8 +712,14 @@ name = "cosmos-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cosmos-audio",
+ "cosmos-engine",
+ "cosmos-eval",
  "eframe",
  "egui_plot",
+ "hound",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -46,6 +46,9 @@ Game (7.1) → virtual 7.1 cable → Cosmos → your USB headset (stereo)
 
 Cosmos installs **no drivers** and never modifies the RedGear/C-Media driver.
 
+![Spatial Audio tab](docs/images/spatial.png)
+![Equalizer tab](docs/images/equalizer.png)
+
 ## Measured results (objective model, not listening tests)
 
 From [`docs/results/EVALUATION_RESULTS.md`](docs/results/EVALUATION_RESULTS.md),

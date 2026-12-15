@@ -3,7 +3,15 @@ name = "cosmos-cli"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
+description = "Command-line tools for Cosmos: device probe, offline render, evaluation, benchmarks, HeSuVi export, headless run"
+
+[[bin]]
+name = "cosmos-cli"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"
 hound = "3.5.1"
+cosmos-engine = { path = "../cosmos-engine" }
+cosmos-audio = { path = "../cosmos-audio" }
+cosmos-eval = { path = "../cosmos-eval" }

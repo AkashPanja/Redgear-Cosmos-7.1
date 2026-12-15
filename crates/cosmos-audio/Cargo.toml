@@ -6,4 +6,6 @@ license.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
+cosmos-engine = { version = "0.1.0", path = "../cosmos-engine" }
 cpal = "0.18.2"
+rtrb = "0.4.1"

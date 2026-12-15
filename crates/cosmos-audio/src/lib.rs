@@ -1,14 +1,9 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! `cosmos-audio` — device manager and real-time capture/render pipeline (cpal; WASAPI on
+//! Windows). See `docs/ARCHITECTURE.md` for the Windows routing.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod devices;
+pub mod drift;
+pub mod pipeline;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use devices::{enumerate, DeviceInfo};
+pub use pipeline::{Pipeline, PipelineConfig, Source};

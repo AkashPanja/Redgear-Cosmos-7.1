@@ -1,0 +1,11 @@
+cosmos-cli devices                         list audio devices and their real capabilities
+cosmos-cli render IN.wav OUT.wav [P]       offline render (any channel count → binaural)
+cosmos-cli testsignals DIR                 write 8-channel test WAVs (channel walk, scene, sweep)
+cosmos-cli eval [--out FILE] [--quick]     objective evaluation → Markdown report
+cosmos-cli bench [P] [--block N]           CPU cost of the real-time path
+cosmos-cli export-hesuvi OUT.wav [P]       14-channel HeSuVi/Equalizer APO HRIR
+cosmos-cli export-profile OUT.json [P]     write a profile JSON for editing
+cosmos-cli run --source S --output ID [P]  headless real-time processing
+
+P = --preset competitive|natural|cinematic|custom|plain|downmix  or  --profile FILE.json
+S = capture:<device id> | loopback:<output device id>

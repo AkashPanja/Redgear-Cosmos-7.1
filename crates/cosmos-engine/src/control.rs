@@ -16,7 +16,12 @@ use crate::profile::Profile;
 use crate::rt::{Command, EngineRt, Garbage, MAX_IR_LEN};
 use crate::telemetry::Telemetry;
 
-type AnalysisCache = Arc<Mutex<HashMap<String, Arc<HrtfAnalysis>>>>;
+pub type AnalysisCache = Arc<Mutex<HashMap<String, Arc<HrtfAnalysis>>>>;
+
+/// An empty HRTF analysis cache (for offline tools).
+pub fn new_cache() -> AnalysisCache {
+    Arc::new(Mutex::new(HashMap::new()))
+}
 
 fn cache_key(c: &HrtfChoice) -> String {
     match c {

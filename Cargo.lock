@@ -721,7 +721,9 @@ name = "cosmos-audio"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cosmos-engine",
  "cpal",
+ "rtrb",
 ]
 
 [[package]]
@@ -729,6 +731,9 @@ name = "cosmos-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cosmos-audio",
+ "cosmos-engine",
+ "cosmos-eval",
  "hound",
 ]
 
@@ -754,6 +759,10 @@ dependencies = [
 [[package]]
 name = "cosmos-eval"
 version = "0.1.0"
+dependencies = [
+ "cosmos-engine",
+ "realfft",
+]
 
 [[package]]
 name = "cosmos-gaming"

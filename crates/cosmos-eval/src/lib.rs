@@ -1,14 +1,19 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! `cosmos-eval` — objective, repeatable evaluation of the Cosmos engine.
+//!
+//! * [`signals`] — seeded synthetic test signals (bursts, footsteps, explosions, gunshots, sweeps)
+//! * [`localization`] — template-matching localisation model (DSP_MATHEMATICS §12)
+//! * [`render`] — offline rendering of an 8-channel scene through any profile
+//! * [`systems`] — the systems under comparison (reference downmix, plain-HRIR proxy, Cosmos presets)
+//! * [`scenario`] — localisation sweep and footstep-masking scenario
+//! * [`bench`] — CPU cost of the real-time path
+//! * [`report`] — runs everything and writes a Markdown report
+//!
+//! None of these metrics replaces listening tests; see `docs/TESTING.md`.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub mod bench;
+pub mod localization;
+pub mod render;
+pub mod report;
+pub mod scenario;
+pub mod signals;
+pub mod systems;

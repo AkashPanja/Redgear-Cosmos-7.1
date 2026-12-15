@@ -59,6 +59,7 @@ matrix upmix — but we document that upmixing cannot recover rear information.
 ```
 8-ch capture ─► input trim / per-channel gain (legacy –13…+4 dB range)
              ─► Gaming Enhancement (per channel, BEFORE binaural):
+                  STFT ambience suppression (stationary bins −≤6 dB, onsets unity)
                   noise-floor-aware upward compression (multiband, linked gains)
                   transient emphasis in "cue" band, LF masking reduction (sidechain duck)
              ─► Spatial: bass-management split (LFE + <~120 Hz bypass HRTF)
@@ -147,7 +148,7 @@ Techniques evaluated:
 | Downward compression / limiting of loud events | Stops explosions masking | **Core**, linked across channels |
 | Transient emphasis (dual-envelope difference, attack-only) | Sharpens onsets (steps, clicks) without raising sustained beds | **Core** in "cue band" 1–6 kHz |
 | Sidechain ducking of LF band by LF energy (masking reduction) | Explosion rumble masks 200 Hz–1 kHz content via upward spread of masking; ducking LF during loud LF events reduces it | **Core**, gentle |
-| Spectral (STFT) masking reduction | Possible but adds ≥ 10 ms latency + musical-noise artefacts | Analysis/metering only in v1 |
+| Spectral (STFT) masking reduction | Planned as analysis-only because of latency/artefact concerns. **Revised after measurement:** the evaluation showed that band gains cannot change the footstep-to-background ratio *within* a band at the same instant. A short STFT (N=256, 5.3 ms) with a minimum-statistics floor and a bounded Wiener gain keeps artefacts low (90 ms gain release) | **Core** since the evaluation milestone: `cosmos_dsp::stationary`, DSP_MATHEMATICS §13 |
 | Channel-aware weighting | Surrounds (SL/SR/BL/BR) in shooters carry most off-screen cues; centre often carries own-weapon/self sounds (ArtTune "FC self-suppression") | Configurable per-channel enhancement weights |
 
 ## 10. Performance & latency
@@ -157,8 +158,13 @@ Techniques evaluated:
   cost per block ≈ 8 ch × 2 ears × P complex MACs × (B+1) + 8 forward FFTs + 2 inverse FFTs
   (frequency-domain delay line shared per input channel; ears summed in frequency domain).
   For B=256, P=2: ~33k complex MACs + 10 FFTs → well under 1 % of one modern core.
-* Latency of convolution = 0 extra (overlap-save with partition = I/O block).
-  System latency is dominated by WASAPI buffering (≈ 2 × device period each side).
+* Engine latency (measured, constant across profiles): STFT stage 256 + renderer block FIFO
+  (B = 128) + limiter look-ahead 72 → 456 samples = 9.5 ms at 48 kHz. Add the capture/render
+  sync cushion (default 10 ms) and WASAPI buffering (≈ 2 × device period each side).
+* Measured CPU (release build, 4-vCPU Linux container, 48 kHz, 8-ch input): plain HRIR ≈ 3 %
+  of one core, full Competitive ≈ 12 %. Most of that is the per-sample dB↔linear conversion
+  in the multiband stage; computing gains at control rate is a known future optimisation.
+  See docs/results/EVALUATION_RESULTS.md §3.
 * Real-time rules: no allocation, locks, I/O, or FFT planning inside callbacks; parameters
   arrive through a wait-free queue; HRIR sets are prepared on a worker thread and swapped
   atomically.

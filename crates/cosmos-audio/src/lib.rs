@@ -4,6 +4,8 @@
 pub mod devices;
 pub mod drift;
 pub mod pipeline;
+pub mod player;
 
 pub use devices::{enumerate, DeviceInfo};
 pub use pipeline::{Pipeline, PipelineConfig, Source};
+pub use player::Player;

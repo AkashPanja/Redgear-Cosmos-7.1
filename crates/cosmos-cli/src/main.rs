@@ -9,6 +9,8 @@
 //! cosmos-cli export-hesuvi OUT.wav [P]       14-channel HeSuVi/Equalizer APO HRIR
 //! cosmos-cli export-profile OUT.json [P]     write a profile JSON for editing
 //! cosmos-cli run --source S --output ID [P]  headless real-time processing
+//! cosmos-cli check-setup                     is the virtual 7.1 cable installed and set to 7.1?
+//! cosmos-cli backup DIR / restore DIR        settings + profiles for a Windows reinstall
 //!
 //! P = --preset competitive|natural|cinematic|custom|plain|downmix  or  --profile FILE.json
 //! S = capture:<device id> | loopback:<output device id>
@@ -92,6 +94,9 @@ fn main() {
         "export-hesuvi" => export_hesuvi(&mut args),
         "export-profile" => export_profile(&mut args),
         "run" => run(&mut args),
+        "check-setup" => check_setup(&mut args),
+        "backup" => backup(&mut args),
+        "restore" => restore(&mut args),
         _ => Err(anyhow::anyhow!("unknown command '{cmd}' (try --help)")),
     };
     if let Err(e) = r {
@@ -109,6 +114,52 @@ fn devices(args: &mut Args) -> Result<()> {
     for d in list {
         println!("{}", d.capability_report());
     }
+    Ok(())
+}
+
+/// Is the virtual 7.1 cable installed and set to 7.1? Exit code 0 = ready, 2 = no cable,
+/// 3 = cable present but not 8 channels (used by scripts/setup-after-reinstall.ps1).
+fn check_setup(args: &mut Args) -> Result<()> {
+    args.finish()?;
+    let list = cosmos_audio::enumerate();
+    let s = cosmos_audio::routing::suggest(&list);
+    let name = |id: &Option<String>| id.as_ref().and_then(|id| list.iter().find(|d| &d.id == id)).map(|d| d.name.clone()).unwrap_or_else(|| "(none)".into());
+    println!("cable:   {}", s.cable.explain());
+    println!("source:  {}", name(&s.source.as_ref().map(|x| x.1.clone())));
+    println!("headset: {}", name(&s.output));
+    let code = match s.cable {
+        cosmos_audio::CableStatus::Ready { .. } => 0,
+        cosmos_audio::CableStatus::NotFound => 2,
+        cosmos_audio::CableStatus::NotSurround { .. } => 3,
+    };
+    std::process::exit(code);
+}
+
+/// Copy settings and profiles to DIR (reinstall kit).
+fn backup(args: &mut Args) -> Result<()> {
+    let dir = args.positional("backup folder")?;
+    args.finish()?;
+    let n = cosmos_engine::profile::copy_config(&cosmos_engine::profile::config_dir(), Path::new(&dir))?;
+    println!("backed up {n} file(s) to {dir}");
+    Ok(())
+}
+
+/// Restore settings and profiles from DIR. Existing configuration is first copied to a
+/// time-stamped folder next to it.
+fn restore(args: &mut Args) -> Result<()> {
+    let dir = args.positional("backup folder")?;
+    args.finish()?;
+    let cfg = cosmos_engine::profile::config_dir();
+    if cfg.is_dir() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let old = cfg.with_file_name(format!("{}-before-restore-{stamp}", cfg.file_name().and_then(|n| n.to_str()).unwrap_or("cosmos")));
+        let n = cosmos_engine::profile::copy_config(&cfg, &old)?;
+        if n > 0 {
+            println!("previous configuration saved to {}", old.display());
+        }
+    }
+    let n = cosmos_engine::profile::copy_config(Path::new(&dir), &cfg)?;
+    println!("restored {n} file(s) from {dir} to {}", cfg.display());
     Ok(())
 }
 

@@ -152,10 +152,10 @@ settings, and replaces everything else.
 
 ## Persistence
 
-* `%APPDATA%\Cosmos\settings.json`: device selection, sample rate, buffers.
-* `%APPDATA%\Cosmos\current_profile.json`: auto-saved, debounced 1.5 s.
-* `%APPDATA%\Cosmos\profiles\*.json`: named profiles.
-* `%APPDATA%\Cosmos\testlab\*.csv`: listening-test results.
+* `%APPDATA%\CosmosAudio\settings.json`: device selection, sample rate, buffers.
+* `%APPDATA%\CosmosAudio\current_profile.json`: auto-saved, debounced 1.5 s.
+* `%APPDATA%\CosmosAudio\profiles\*.json`: named profiles.
+* `%APPDATA%\CosmosAudio\testlab\*.csv`: listening-test results.
 
 All writes go to a temp file and are then renamed, so a crash cannot leave a half-written
 profile. On Linux/macOS the base directory is `$XDG_CONFIG_HOME/cosmos` or `~/.config/cosmos`.

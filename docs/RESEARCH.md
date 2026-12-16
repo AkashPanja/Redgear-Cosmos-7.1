@@ -21,7 +21,7 @@ it. Our target is to equal or exceed it using published spatial-audio techniques
 |---|---|---|---|---|
 | Keep legacy CMUAC.sys + APO | Yes | low | 2015 kernel driver, unsigned for modern HVCI/Memory-Integrity in many cases [A], closed DSP | Rejected (rule 14, stability) |
 | Write our own **APO** (SFX/MFX) on the inbox driver | **No** – APO cannot change the endpoint channel count exposed by `usbaudio.sys`; also requires signed COM DLL in audiodg, strict RT rules, and since Win 11 APOs must be packaged with a driver (Driver Store / ExtensionINF) | lowest | high, needs EV signing | Future option, not v1 |
-| **Virtual audio device (8-ch) → our app → headset** via WASAPI | **Yes** | ~10–30 ms total (buffering both sides) | no kernel code of our own; uses an existing signed virtual cable (VB-Audio CABLE, Virtual Audio Cable, or a SysVAD-based device) | **Chosen for v1** |
+| **Virtual audio device (8-ch) → our app → headset** via WASAPI | **Yes** | ~10–30 ms total (buffering both sides) | no kernel code of our own; uses an existing signed virtual cable (VB-Audio CABLE, Virtual Audio Cable, or a SysVAD-based device) | **Chosen**; VB-CABLE specifically, see VIRTUAL_DEVICE.md (an own test-signed driver conflicts with Secure Boot and anti-cheat) |
 | Windows Sonic / Spatial Audio API (ISpatialAudioClient) | Yes for games that use the spatial API | low | Only Microsoft's/Dolby's/DTS's renderers can be registered as spatial-sound providers (requires partnership) [C, public docs] | Not possible for a third party |
 | WASAPI exclusive mode on the headset | n/a (output side only) | lowest output latency | Blocks other apps from using the headset — acceptable because all apps go to the virtual device | Offered as an option |
 

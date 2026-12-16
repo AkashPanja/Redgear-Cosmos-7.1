@@ -5,7 +5,7 @@
 ; What this installer does:
 ;   * copies cosmos.exe, cosmos-cli.exe, documentation and licences to Program Files
 ;     (or the user's local programs folder when installed without admin rights)
-;   * backs up any existing Cosmos configuration (%APPDATA%\Cosmos) before installing
+;   * backs up any existing Cosmos configuration (%APPDATA%\CosmosAudio) before installing
 ;   * creates Start-menu (and optional desktop / log-on) shortcuts
 ; What it never does:
 ;   * install, replace or modify any driver (the RedGear / C-Media driver is left untouched)
@@ -26,7 +26,7 @@ AppPublisher=Cosmos 7.1 contributors
 DefaultDirName={autopf}\Cosmos
 DefaultGroupName={#AppName}
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequiredOverridesAllowed=commandline dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\out
@@ -49,6 +49,8 @@ Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE-APACHE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\*.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\scripts\make-kit.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "..\scripts\kit\*"; DestDir: "{app}\scripts\kit"; Flags: ignoreversion
 Source: "..\docs\results\*.md"; DestDir: "{app}\docs\results"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\third_party\libmysofa\LICENSE"; DestDir: "{app}\licenses"; DestName: "libmysofa-LICENSE.txt"; Flags: ignoreversion
 Source: "..\assets\hrtf\README.md"; DestDir: "{app}\licenses"; DestName: "MIT-KEMAR-HRTF.md"; Flags: ignoreversion
@@ -66,10 +68,10 @@ Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait pos
 [Code]
 function ConfigDir(): String;
 begin
-  Result := ExpandConstant('{userappdata}\Cosmos');
+  Result := ExpandConstant('{userappdata}\CosmosAudio');
 end;
 
-{ Copy %APPDATA%\Cosmos to %APPDATA%\Cosmos-backup-YYYYMMDD-HHMMSS (xcopy keeps the tree). }
+{ Copy %APPDATA%\CosmosAudio to %APPDATA%\CosmosAudio-backup-YYYYMMDD-HHMMSS (xcopy keeps the tree). }
 procedure BackupConfig(Reason: String);
 var
   Dest: String;

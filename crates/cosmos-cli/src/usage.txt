@@ -6,6 +6,10 @@ cosmos-cli bench [P] [--block N]           CPU cost of the real-time path
 cosmos-cli export-hesuvi OUT.wav [P]       14-channel HeSuVi/Equalizer APO HRIR
 cosmos-cli export-profile OUT.json [P]     write a profile JSON for editing
 cosmos-cli run --source S --output ID [P]  headless real-time processing
+cosmos-cli check-setup                     is the virtual 7.1 cable installed and set to 7.1?
+                                           (exit 0 ready, 2 no cable, 3 cable not 7.1)
+cosmos-cli backup DIR                      copy settings + profiles to DIR (reinstall kit)
+cosmos-cli restore DIR                     restore settings + profiles from DIR
 
 P = --preset competitive|natural|cinematic|custom|plain|downmix  or  --profile FILE.json
 S = capture:<device id> | loopback:<output device id>

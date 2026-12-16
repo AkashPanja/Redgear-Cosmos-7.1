@@ -111,7 +111,7 @@ fixed. Mistakes are kept here on purpose, because several of them changed the de
 * `installer/cosmos.iss` (Inno Setup 6):
   * per-user install by default;
   * no drivers;
-  * backs up `%APPDATA%\Cosmos` on install and uninstall;
+  * backs up `%APPDATA%\CosmosAudio` on install and uninstall;
   * asks before deleting settings.
 * The cross-build succeeded:
   * `cosmos.exe` is 27 MB and `cosmos-cli.exe` is 7.8 MB (release, x86_64-pc-windows-gnu);
@@ -124,7 +124,31 @@ fixed. Mistakes are kept here on purpose, because several of them changed the de
     compiled on Windows.
 * The GUI was verified on Linux under Xvfb: all six tabs render without errors.
 
+## Virtual device and reinstall kit
+
+* A test-signed SysVAD-based driver was planned, then dropped before any driver code was
+  written: the user plays Valorant, Warzone and GTA V Online, whose anti-cheat systems
+  (Vanguard, Ricochet, BattlEye) require Secure Boot and/or refuse Test Mode, and test
+  signing cannot be enabled while Secure Boot is on. Paid signing is not wanted. Chosen
+  instead: VB-Audio Virtual Cable (free, publisher-signed). Rationale in VIRTUAL_DEVICE.md.
+* `cosmos-audio::routing`: automatic choice of cable side (8-ch recording, else loopback of
+  an 8-ch playback endpoint) and headset; devices re-attached by name when ids change.
+* GUI: cable status line, Auto-detect button, backup/restore of settings and profiles.
+* CLI: `check-setup` (exit codes for scripts), `backup`, `restore`.
+* `scripts/make-kit.ps1` and `scripts/kit/setup-after-reinstall.{ps1,cmd}`: SHA-256 check of
+  kit files, Authenticode check of the VB-CABLE installer, no security-setting changes,
+  no automatic restart.
+* Bug found and fixed: the installer backed up `%APPDATA%\Cosmos`, but the app stores its
+  settings in `%APPDATA%\CosmosAudio`. ARCHITECTURE.md had the same wrong path.
+* Installer: `PrivilegesRequiredOverridesAllowed=commandline dialog` so that the script can
+  force a per-user install with `/CURRENTUSER`.
+* Verified here: 59 tests pass; both PowerShell scripts parse (PowerShell 7 on Linux); the
+  checksum logic accepts good files and rejects a modified one; backup → restore round trip
+  through the CLI. Not verified: running the scripts on Windows.
+
 ## Known open items
+
+* Run the reinstall kit on a real Windows install (fresh VM is enough).
 
 * Run on the real headset: `cosmos-cli devices`, the channel walk, and the frequency sweep.
 * Blind listening tests with several players (Test Lab).

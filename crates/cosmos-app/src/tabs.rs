@@ -79,6 +79,9 @@ pub fn dashboard(app: &mut CosmosApp, ui: &mut egui::Ui) {
                 if ui.button("⟳ Refresh devices").clicked() {
                     app.refresh_devices();
                 }
+                if ui.button("Auto-detect").on_hover_text("Pick the virtual 7.1 cable and the headset automatically").clicked() {
+                    app.auto_detect();
+                }
                 let running = app.pipeline.is_some();
                 if ui.button(if running { "Restart processing" } else { "▶ Start processing" }).clicked() {
                     app.start();
@@ -87,8 +90,10 @@ pub fn dashboard(app: &mut CosmosApp, ui: &mut egui::Ui) {
                     app.stop();
                 }
             });
+            let (icon, col) = if app.cable.is_ready() { ("✔", egui::Color32::from_rgb(90, 200, 120)) } else { ("⚠", egui::Color32::from_rgb(230, 170, 60)) };
+            ui.label(RichText::new(format!("{icon} {}", app.cable.explain())).color(col));
             egui::CollapsingHeader::new("How to route game audio").show(ui, |ui| {
-                hint(ui, "1. Install a virtual audio cable that supports 8 channels (e.g. VB-Audio Virtual Cable).\n2. In Windows Sound settings → Playback, configure the cable as 7.1 Surround and set it as the default device (or select it in the game). Set it and your headset to 48 kHz.\n3. Here, choose the cable's recording side as the 7.1 source and your headset as output, then Start.\n4. Games now render 7.1; Cosmos turns it into binaural stereo for your headset.\nCosmos never installs drivers and never modifies the original RedGear driver.");
+                hint(ui, "1. Install VB-Audio Virtual Cable (free; signed by its publisher, so Secure Boot, Memory Integrity and anti-cheat such as Vanguard, Ricochet and BattlEye stay happy).\n2. Sound settings (Win+R → mmsys.cpl) → Playback → 'CABLE Input' → Configure → 7.1 Surround; Properties → Advanced → 48000 Hz. Set your headset to 48000 Hz as well.\n3. Make 'CABLE Input' the default playback device (or select it in the game).\n4. Click Auto-detect, then Start. Games now render 7.1; Cosmos turns it into binaural stereo for your headset.\n5. In games, use speaker / home-theatre / 7.1 output and turn the game's own HRTF or headphone mode off.\nCosmos never installs drivers and never modifies the original RedGear driver.");
             });
         });
         ui.add_space(8.0);
@@ -634,6 +639,22 @@ pub fn advanced(app: &mut CosmosApp, ui: &mut egui::Ui) {
                 let _ = std::fs::remove_file(p);
             }
             hint(ui, &format!("Stored in {}", profiles_dir().display()));
+            ui.separator();
+            ui.label(RichText::new("Backup for Windows reinstall").strong());
+            ui.horizontal(|ui| {
+                ui.label("Folder:");
+                ui.add(egui::TextEdit::singleline(&mut app.settings.backup_dir).hint_text(r"D:\CosmosKit\profiles").desired_width(260.0));
+            });
+            ui.horizontal(|ui| {
+                let dir = app.settings.backup_dir.trim().to_string();
+                if ui.add_enabled(!dir.is_empty(), egui::Button::new("Back up settings + profiles")).clicked() {
+                    app.backup_to(&dir);
+                }
+                if ui.add_enabled(!dir.is_empty(), egui::Button::new("Restore")).clicked() {
+                    app.restore_from(&dir);
+                }
+            });
+            hint(ui, "Point this at the 'profiles' folder of your CosmosKit (USB stick or another drive). After reinstalling Windows, setup-after-reinstall.ps1 restores it automatically; devices are found again by name.");
             ui.separator();
             ui.horizontal(|ui| {
                 ui.label("File:");

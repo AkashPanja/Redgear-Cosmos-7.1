@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
+use cosmos_audio::routing::{self, CableStatus, SourceSide};
 use cosmos_audio::{DeviceInfo, Pipeline, PipelineConfig, Source};
 use cosmos_engine::gaming::GamingPreset;
 use cosmos_engine::profile::config_dir;
@@ -23,6 +24,13 @@ pub enum Tab {
     TestLab,
 }
 
+fn kind_of(side: SourceSide) -> SourceKind {
+    match side {
+        SourceSide::Capture => SourceKind::Capture,
+        SourceSide::Loopback => SourceKind::Loopback,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceKind {
     /// Capture side of a virtual 7.1 cable (recommended).
@@ -38,6 +46,12 @@ pub struct AppSettings {
     pub source_kind: SourceKind,
     pub source_id: String,
     pub output_id: String,
+    /// Device names, remembered so that devices can be found again after a Windows reinstall
+    /// (endpoint ids change, names do not).
+    pub source_name: String,
+    pub output_name: String,
+    /// Folder of the reinstall kit's backup (Advanced → Backup).
+    pub backup_dir: String,
     pub sample_rate: u32,
     pub buffer_frames: Option<u32>,
     pub block: usize,
@@ -47,7 +61,7 @@ pub struct AppSettings {
 
 impl Default for AppSettings {
     fn default() -> Self {
-        Self { source_kind: SourceKind::Capture, source_id: String::new(), output_id: String::new(), sample_rate: 48_000, buffer_frames: None, block: 128, fifo_ms: 10.0, autostart: false }
+        Self { source_kind: SourceKind::Capture, source_id: String::new(), output_id: String::new(), source_name: String::new(), output_name: String::new(), backup_dir: String::new(), sample_rate: 48_000, buffer_frames: None, block: 128, fifo_ms: 10.0, autostart: false }
     }
 }
 
@@ -63,6 +77,7 @@ pub struct CosmosApp {
     pub settings: AppSettings,
     pub profile: Profile,
     pub devices: Vec<DeviceInfo>,
+    pub cable: CableStatus,
     pub pipeline: Option<Pipeline>,
     pub status: String,
     pub error: Option<String>,
@@ -98,6 +113,7 @@ impl CosmosApp {
             saved_profile: profile.clone(),
             profile,
             devices: Vec::new(),
+            cable: CableStatus::NotFound,
             pipeline: None,
             status: "Stopped".into(),
             error: None,
@@ -116,19 +132,83 @@ impl CosmosApp {
         app
     }
 
+    /// Re-enumerate devices. Saved devices are re-attached by id, or by name when the id
+    /// changed (Windows reinstall, other USB port); anything not found is auto-detected.
     pub fn refresh_devices(&mut self) {
         self.devices = cosmos_audio::enumerate();
-        // sensible defaults on first run: a virtual cable as source, a headset as output
-        if self.settings.source_id.is_empty() {
-            if let Some(d) = self.devices.iter().find(|d| d.looks_like_virtual_cable() && d.max_input_channels() > 0) {
-                self.settings.source_id = d.id.clone();
-                self.settings.source_kind = SourceKind::Capture;
+        let sug = routing::suggest(&self.devices);
+        self.cable = sug.cable.clone();
+        let st = &mut self.settings;
+        let want_input = st.source_kind == SourceKind::Capture;
+        match routing::resolve(&self.devices, &st.source_id, &st.source_name, want_input) {
+            Some(id) => st.source_id = id,
+            None => {
+                if let Some((side, id)) = sug.source {
+                    st.source_kind = kind_of(side);
+                    st.source_id = id;
+                }
             }
         }
-        if self.settings.output_id.is_empty() {
-            if let Some(d) = self.devices.iter().find(|d| d.looks_like_headset() && d.max_output_channels() > 0).or_else(|| self.devices.iter().find(|d| d.is_default_output)) {
-                self.settings.output_id = d.id.clone();
+        match routing::resolve(&self.devices, &st.output_id, &st.output_name, false) {
+            Some(id) => st.output_id = id,
+            // a remembered headset that is merely unplugged stays selected ("not connected")
+            None if st.output_name.is_empty() || st.output_id.is_empty() => {
+                if let Some(id) = sug.output {
+                    st.output_id = id;
+                }
             }
+            None => {}
+        }
+        self.remember_names();
+    }
+
+    /// Ignore the saved routing and pick the cable and headset automatically.
+    pub fn auto_detect(&mut self) {
+        self.settings.source_id.clear();
+        self.settings.source_name.clear();
+        self.settings.output_id.clear();
+        self.settings.output_name.clear();
+        self.refresh_devices();
+        self.status = self.cable.explain();
+    }
+
+    fn remember_names(&mut self) {
+        for (id, name) in [(&self.settings.source_id, &mut self.settings.source_name), (&self.settings.output_id, &mut self.settings.output_name)] {
+            if let Some(d) = self.devices.iter().find(|d| &d.id == id) {
+                *name = d.name.clone();
+            }
+        }
+    }
+
+    /// Copy settings and profiles to a folder (the reinstall kit).
+    pub fn backup_to(&mut self, dir: &str) {
+        self.remember_names();
+        self.save_settings();
+        let _ = self.profile.save(&current_profile_path());
+        match cosmos_engine::profile::copy_config(&config_dir(), std::path::Path::new(dir)) {
+            Ok(n) => self.status = format!("Backed up {n} file(s) to {dir}"),
+            Err(e) => self.error = Some(format!("backup: {e}")),
+        }
+    }
+
+    /// Restore settings and profiles from a folder, then reload them.
+    pub fn restore_from(&mut self, dir: &str) {
+        self.stop();
+        match cosmos_engine::profile::copy_config(std::path::Path::new(dir), &config_dir()) {
+            Ok(n) => {
+                let keep_dir = self.settings.backup_dir.clone();
+                self.settings = std::fs::read_to_string(settings_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+                self.settings.backup_dir = keep_dir;
+                if let Ok(p) = Profile::load(&current_profile_path()) {
+                    self.profile_name = p.name.clone();
+                    self.saved_profile = p.clone();
+                    self.profile = p;
+                }
+                self.refresh_devices();
+                self.save_settings();
+                self.status = format!("Restored {n} file(s) from {dir}");
+            }
+            Err(e) => self.error = Some(format!("restore: {e}")),
         }
     }
 
@@ -151,6 +231,7 @@ impl CosmosApp {
             self.error = Some("Loopback source and output are the same device: this would feed the output back into itself.".into());
             return;
         }
+        self.remember_names();
         let cfg = PipelineConfig { source, output: self.settings.output_id.clone(), sample_rate: self.settings.sample_rate, buffer_frames: self.settings.buffer_frames, block: self.settings.block, fifo_ms: self.settings.fifo_ms };
         match Pipeline::start(&cfg, self.profile.clone()) {
             Ok(p) => {

@@ -130,6 +130,44 @@ pub fn list_profiles() -> Vec<(String, PathBuf)> {
     v
 }
 
+/// Files that make up a user's Cosmos configuration (relative to [`config_dir`]).
+const CONFIG_FILES: [&str; 2] = ["settings.json", "current_profile.json"];
+
+/// Copy the configuration (settings, current profile, saved profiles) from `from` to `to`.
+/// Used for the reinstall kit: `backup` = config_dir → kit folder, `restore` = the reverse.
+/// Only `.json` files are copied; other files in either folder are left alone. Every file is
+/// parsed before it is copied so that a damaged or foreign file never overwrites a good one.
+/// Returns the number of files copied.
+pub fn copy_config(from: &Path, to: &Path) -> std::io::Result<usize> {
+    use std::io::{Error, ErrorKind};
+    if !from.is_dir() {
+        return Err(Error::new(ErrorKind::NotFound, format!("{} does not exist", from.display())));
+    }
+    let valid = |p: &Path| -> bool { std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).is_some() };
+    let mut n = 0;
+    std::fs::create_dir_all(to)?;
+    for f in CONFIG_FILES {
+        let src = from.join(f);
+        if src.is_file() && valid(&src) {
+            std::fs::copy(&src, to.join(f))?;
+            n += 1;
+        }
+    }
+    let pfrom = from.join("profiles");
+    if let Ok(rd) = std::fs::read_dir(&pfrom) {
+        let pto = to.join("profiles");
+        std::fs::create_dir_all(&pto)?;
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().is_some_and(|x| x == "json") && Profile::load(&p).is_ok() {
+                std::fs::copy(&p, pto.join(e.file_name()))?;
+                n += 1;
+            }
+        }
+    }
+    Ok(n)
+}
+
 /// File-name-safe slug for a profile name.
 pub fn slug(name: &str) -> String {
     let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
@@ -154,6 +192,27 @@ mod tests {
         let partial: Profile = serde_json::from_str(r#"{"name":"x","bypass":true}"#).unwrap();
         assert!(partial.bypass);
         assert_eq!(partial.eq.bands.len(), 10);
+    }
+
+    #[test]
+    fn backup_and_restore_config() {
+        let base = std::env::temp_dir().join(format!("cosmos-cfg-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (cfg, kit, fresh) = (base.join("cfg"), base.join("kit"), base.join("fresh"));
+        std::fs::create_dir_all(cfg.join("profiles")).unwrap();
+        std::fs::write(cfg.join("settings.json"), r#"{"autostart":true}"#).unwrap();
+        Profile::preset(GamingPreset::Cinematic).save(&cfg.join("current_profile.json")).unwrap();
+        Profile::preset(GamingPreset::CompetitiveFps).save(&cfg.join("profiles").join("mine.json")).unwrap();
+        std::fs::write(cfg.join("profiles").join("broken.json"), "{not json").unwrap();
+        std::fs::write(cfg.join("notes.txt"), "ignored").unwrap();
+
+        assert_eq!(copy_config(&cfg, &kit).unwrap(), 3);
+        assert!(!kit.join("notes.txt").exists() && !kit.join("profiles").join("broken.json").exists());
+        assert_eq!(copy_config(&kit, &fresh).unwrap(), 3);
+        let p = Profile::load(&fresh.join("profiles").join("mine.json")).unwrap();
+        assert_eq!(p, Profile::preset(GamingPreset::CompetitiveFps));
+        assert!(copy_config(&base.join("missing"), &fresh).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

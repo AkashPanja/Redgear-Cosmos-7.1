@@ -14,6 +14,9 @@ OUT=out/Cosmos-7.1-portable
 rm -rf "$OUT" && mkdir -p "$OUT/docs/results" "$OUT/licenses"
 cp "$BIN/cosmos.exe" "$BIN/cosmos-cli.exe" README.md LICENSE-MIT LICENSE-APACHE "$OUT/"
 cp docs/*.md "$OUT/docs/"
+mkdir -p "$OUT/scripts/kit"
+cp scripts/make-kit.ps1 "$OUT/scripts/"
+cp scripts/kit/* "$OUT/scripts/kit/"
 cp docs/results/*.md "$OUT/docs/results/" 2>/dev/null || true
 cp third_party/libmysofa/LICENSE "$OUT/licenses/libmysofa-LICENSE.txt"
 cp assets/hrtf/README.md "$OUT/licenses/MIT-KEMAR-HRTF.md"

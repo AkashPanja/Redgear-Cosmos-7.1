@@ -49,7 +49,9 @@ impl Profile {
         match p {
             GamingPreset::CompetitiveFps => {
                 spatial.spectral_enhance = 1.4;
-                spatial.width = 1.1;
+                // 1.0: wider ITD pulled sounds towards the sides in listening tests and in the
+                // localisation model (lateral error 7.1° → 4.6°, cosmos-eval example tune_fps)
+                spatial.width = 1.0;
                 spatial.room_amount = 0.12;
                 spatial.distance_m = 1.2;
                 // gentle de-emphasis of sub-bass rumble only; no broad treble boost

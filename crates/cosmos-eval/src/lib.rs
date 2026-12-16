@@ -11,6 +11,7 @@
 //! None of these metrics replaces listening tests; see `docs/TESTING.md`.
 
 pub mod bench;
+pub mod footbench;
 pub mod localization;
 pub mod render;
 pub mod report;

@@ -2,7 +2,10 @@
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
-pub const ACCENT: Color32 = Color32::from_rgb(230, 60, 60);
+/// Accent colour of the active theme.
+pub fn accent() -> Color32 {
+    crate::theme::p().accent
+}
 pub const SPEAKER_NAMES: [&str; 8] = ["FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR"];
 
 fn level_color(db: f32) -> Color32 {
@@ -13,21 +16,6 @@ fn level_color(db: f32) -> Color32 {
     } else {
         Color32::from_rgb(70, 190, 110)
     }
-}
-
-/// Horizontal level meter (dBFS), range `min_db`…0.
-pub fn meter(ui: &mut egui::Ui, label: &str, db: f32, min_db: f32) {
-    ui.horizontal(|ui| {
-        ui.add_sized([34.0, 16.0], egui::Label::new(label));
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(180.0, 12.0), Sense::hover());
-        let p = ui.painter();
-        p.rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
-        let t = ((db - min_db) / -min_db).clamp(0.0, 1.0);
-        let mut r = rect;
-        r.set_width(rect.width() * t);
-        p.rect_filled(r, 2.0, level_color(db));
-        ui.label(if db <= min_db { "  –∞".to_string() } else { format!("{db:6.1}") });
-    });
 }
 
 /// Bipolar gain meter (dB, ±range), for compressor/ducking gain.
@@ -116,7 +104,7 @@ pub fn speaker_ring(ui: &mut egui::Ui, size: f32, az: &mut [f32; 8], rotation: f
         let fill = if lvl > -60.0 { level_color(lvl).gamma_multiply(((lvl + 60.0) / 60.0).clamp(0.3, 1.0)) } else { vis.widgets.inactive.bg_fill };
         let sel = *dragging == Some(i);
         p.circle_filled(q, 14.0, fill);
-        p.circle_stroke(q, 14.0, Stroke::new(if sel { 2.5 } else { 1.0 }, if sel { ACCENT } else { vis.text_color() }));
+        p.circle_stroke(q, 14.0, Stroke::new(if sel { 2.5 } else { 1.0 }, if sel { accent() } else { vis.text_color() }));
         p.text(q, Align2::CENTER_CENTER, SPEAKER_NAMES[i], FontId::proportional(11.0), vis.strong_text_color());
         p.text(az_to_pos(c, r - 28.0, az[i] + rotation), Align2::CENTER_CENTER, format!("{:.0}°", az[i]), FontId::proportional(10.0), vis.weak_text_color());
     }
@@ -137,7 +125,7 @@ pub fn direction_picker(ui: &mut egui::Ui, size: f32, enabled: bool, marks: &[(f
     let r = size * 0.4;
     let vis = ui.visuals();
     p.rect_filled(rect, 8.0, vis.extreme_bg_color);
-    p.circle_stroke(c, r, Stroke::new(2.0, if enabled { ACCENT } else { vis.weak_text_color() }));
+    p.circle_stroke(c, r, Stroke::new(2.0, if enabled { accent() } else { vis.weak_text_color() }));
     for k in 0..12 {
         let a = k as f32 * 30.0;
         p.line_segment([az_to_pos(c, r * 0.92, a), az_to_pos(c, r * 1.08, a)], Stroke::new(1.0, vis.weak_text_color()));

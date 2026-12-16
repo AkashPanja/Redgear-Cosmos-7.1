@@ -127,7 +127,6 @@ Linux builds need `libasound2-dev` (ALSA headers) for the audio crate.
 
 Cosmos is dual-licensed MIT OR Apache-2.0. Bundled third-party material:
 
-* **libmysofa** (BSD-3-Clause), vendored C source for SOFA reading.
 * **MIT KEMAR HRTF** (Gardner & Martin, MIT Media Lab), see `assets/hrtf/README.md`.
 
 Reference projects were studied for ideas only, with no code copied. Their licences are

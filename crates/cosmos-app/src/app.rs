@@ -1,6 +1,8 @@
 //! Application state, settings persistence and pipeline control.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -12,17 +14,33 @@ use cosmos_engine::gaming::GamingPreset;
 use cosmos_engine::profile::config_dir;
 use cosmos_engine::Profile;
 
+use crate::kit;
+use crate::system;
 use crate::testlab::TestLab;
+use crate::theme::{icon, p};
+use crate::tray::{Tray, TrayAction};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
-    Dashboard,
+    Home,
     Spatial,
     Gaming,
     Eq,
-    Advanced,
+    Settings,
     TestLab,
 }
+
+const NAV: [(Tab, &str, &str); 6] = [
+    (Tab::Home, icon::HOME, "Home"),
+    (Tab::Spatial, icon::SPEAKERS, "Spatial sound"),
+    (Tab::Gaming, icon::GAME, "Gaming"),
+    (Tab::Eq, icon::EQUALIZER, "Equalizer"),
+    (Tab::TestLab, icon::TEST, "Test lab"),
+    (Tab::Settings, icon::SETTINGS, "Settings"),
+];
+
+/// Current settings layout; older files are migrated in [`AppSettings::migrate`].
+const SETTINGS_VERSION: u32 = 6;
 
 fn kind_of(side: SourceSide) -> SourceKind {
     match side {
@@ -56,13 +74,78 @@ pub struct AppSettings {
     pub buffer_frames: Option<u32>,
     pub block: usize,
     pub fifo_ms: f32,
+    /// Turn spatial sound on as soon as Cosmos opens (and keep retrying until devices appear).
     pub autostart: bool,
+    /// Start Cosmos (hidden, in the tray) when you sign in to Windows.
+    pub start_with_windows: bool,
+    /// The window's close button hides Cosmos to the tray; processing keeps running.
+    pub close_to_tray: bool,
+    /// Name shown for the headset on Home.
+    pub headset_label: String,
+    /// Apply the Windows volume/mute of the virtual cable to the headset output.
+    pub follow_windows_volume: bool,
+    /// Missing in files from older versions: reads as 0 so `migrate` upgrades them.
+    #[serde(default)]
+    pub settings_version: u32,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
-        Self { source_kind: SourceKind::Capture, source_id: String::new(), output_id: String::new(), source_name: String::new(), output_name: String::new(), backup_dir: String::new(), sample_rate: 48_000, buffer_frames: None, block: 128, fifo_ms: 10.0, autostart: false }
+        Self { source_kind: SourceKind::Capture, source_id: String::new(), output_id: String::new(), source_name: String::new(), output_name: String::new(), backup_dir: String::new(), sample_rate: 48_000, buffer_frames: None, block: 128, fifo_ms: 10.0, autostart: true, start_with_windows: true, close_to_tray: true, headset_label: "RedGear Cosmo 7.1".into(), follow_windows_volume: true, settings_version: SETTINGS_VERSION }
     }
+}
+
+impl AppSettings {
+    /// Settings saved by older versions: Cosmos now runs by itself by default.
+    fn migrate(mut self) -> Self {
+        if self.settings_version < 2 {
+            self.autostart = true;
+            self.start_with_windows = true;
+            self.close_to_tray = true;
+        }
+        if self.settings_version < 3 {
+            self.follow_windows_volume = true;
+        }
+        if self.settings_version < 4 {
+            // v3 builds mis-read old files as already migrated and kept the old "autostart: off"
+            self.autostart = true;
+        }
+        if self.headset_label.trim().is_empty() {
+            self.headset_label = "RedGear Cosmo 7.1".into();
+        }
+        self.settings_version = SETTINGS_VERSION;
+        self
+    }
+}
+
+/// The settings, and the settings version they were saved with (for one-time profile updates).
+fn load_settings() -> (AppSettings, u32) {
+    match std::fs::read_to_string(settings_path()).ok().and_then(|s| serde_json::from_str::<AppSettings>(&s).ok()) {
+        Some(s) => {
+            let v = s.settings_version;
+            (s.migrate(), v)
+        }
+        None => (AppSettings::default(), SETTINGS_VERSION),
+    }
+}
+
+/// One-time updates of the saved profile when a preset's defaults improve.
+fn migrate_profile(profile: &mut Profile, saved_version: u32) -> bool {
+    let mut changed = false;
+    if saved_version < 5 && profile.gaming.preset == GamingPreset::CompetitiveFps && (profile.spatial.width - 1.1).abs() < 1e-3 {
+        profile.spatial.width = 1.0; // Competitive FPS: 1.1 pulled sounds towards the sides
+        changed = true;
+    }
+    if saved_version < 6 && (profile.gaming.link - 0.8).abs() < 1e-3 {
+        // Fully linked gains keep the game's panning exactly (docs/FOOTSTEPS.md §8)
+        profile.gaming.link = 1.0;
+        if !profile.gaming.use_advanced {
+            profile.gaming.advanced = profile.gaming.derived();
+            profile.gaming.advanced_ambience = profile.gaming.derived_ambience();
+        }
+        changed = true;
+    }
+    changed
 }
 
 fn settings_path() -> PathBuf {
@@ -90,24 +173,59 @@ pub struct CosmosApp {
     pub testlab: TestLab,
     dirty_since: Option<Instant>,
     saved_profile: Profile,
+    tray: Option<Tray>,
+    /// The cat logo, shown at the top of the navigation pane.
+    logo: Option<egui::TextureHandle>,
+    /// Set by another launch of Cosmos (single instance) or the tray: show the window.
+    show_request: Arc<AtomicBool>,
+    pub visible: bool,
+    quitting: bool,
+    /// The user turned spatial sound off by hand: do not switch it back on by itself.
+    user_stopped: bool,
+    last_auto_try: Option<Instant>,
+    /// Registry state of the log-on entry, as last read or written.
+    pub start_with_windows_actual: bool,
+    pub started: Instant,
+    volume: crate::winvol::VolumeReader,
+    last_volume_poll: Instant,
+    /// Windows volume currently applied (None when not following).
+    pub windows_volume: Option<crate::winvol::EndpointVolume>,
 }
 
 impl CosmosApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let mut style = (*cc.egui_ctx.global_style()).clone();
-        style.visuals = egui::Visuals::dark();
-        style.visuals.selection.bg_fill = crate::widgets::ACCENT.gamma_multiply(0.7);
-        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        cc.egui_ctx.set_global_style(style);
+    pub fn new(cc: &eframe::CreationContext<'_>, background: bool, instance: Option<Arc<system::Instance>>) -> Self {
+        crate::theme::apply(&cc.egui_ctx, system::accent_color());
+        // dark title bar to match the app, whatever the Windows app mode is
+        cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
 
-        let settings: AppSettings = std::fs::read_to_string(settings_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        let profile = Profile::load(&current_profile_path()).unwrap_or_else(|_| Profile::preset(GamingPreset::CompetitiveFps));
+        let (settings, saved_version) = load_settings();
+        let mut profile = Profile::load(&current_profile_path()).unwrap_or_else(|_| Profile::preset(GamingPreset::CompetitiveFps));
+        if migrate_profile(&mut profile, saved_version) {
+            let _ = profile.save(&current_profile_path());
+        }
         let sofa_field = match &profile.spatial.hrtf {
             cosmos_engine::spatial::layout::HrtfChoice::SofaFile(p) => p.clone(),
             _ => String::new(),
         };
+        let show_request = Arc::new(AtomicBool::new(false));
+        if let Some(inst) = instance {
+            let ctx = cc.egui_ctx.clone();
+            inst.watch(show_request.clone(), move || ctx.request_repaint());
+        }
+        let ctx = cc.egui_ctx.clone();
+        let tray = Tray::new(move || ctx.request_repaint());
+        #[cfg(windows)]
+        if let Ok(h) = raw_window_handle::HasWindowHandle::window_handle(cc) {
+            if let raw_window_handle::RawWindowHandle::Win32(w) = h.as_raw() {
+                system::set_window_icons(w.hwnd.get());
+            }
+        }
+        let logo = eframe::icon_data::from_png_bytes(crate::tray::LOGO_PNG).ok().map(|d| {
+            let img = egui::ColorImage::from_rgba_unmultiplied([d.width as usize, d.height as usize], &d.rgba);
+            cc.egui_ctx.load_texture("cosmos-logo", img, egui::TextureOptions::LINEAR)
+        });
         let mut app = Self {
-            tab: Tab::Dashboard,
+            tab: Tab::Home,
             settings,
             profile_name: profile.name.clone(),
             saved_profile: profile.clone(),
@@ -115,7 +233,7 @@ impl CosmosApp {
             devices: Vec::new(),
             cable: CableStatus::NotFound,
             pipeline: None,
-            status: "Stopped".into(),
+            status: "Off".into(),
             error: None,
             dragging_speaker: None,
             eq_drag: None,
@@ -124,12 +242,64 @@ impl CosmosApp {
             sofa_field,
             testlab: TestLab::default(),
             dirty_since: None,
+            tray,
+            logo,
+            show_request,
+            visible: !background,
+            quitting: false,
+            user_stopped: false,
+            last_auto_try: None,
+            start_with_windows_actual: system::start_with_windows_enabled(),
+            started: Instant::now(),
+            volume: crate::winvol::VolumeReader::new(),
+            last_volume_poll: Instant::now(),
+            windows_volume: None,
         };
+        app.sync_start_with_windows();
         app.refresh_devices();
         if app.settings.autostart {
-            app.start();
+            app.last_auto_try = Some(Instant::now());
+            app.start_quiet();
         }
+        app.save_settings();
         app
+    }
+
+    /// Make the Windows log-on entry match the setting (also re-points it after the app moved).
+    pub fn sync_start_with_windows(&mut self) {
+        let want = self.settings.start_with_windows;
+        if want != self.start_with_windows_actual || want {
+            match system::set_start_with_windows(want) {
+                Ok(()) => self.start_with_windows_actual = want,
+                Err(e) => self.error = Some(format!("Start with Windows: {e}")),
+            }
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.pipeline.is_some()
+    }
+
+    /// Spatial sound on/off as the user sees it.
+    pub fn set_sound(&mut self, on: bool) {
+        if on {
+            self.user_stopped = false;
+            self.start();
+        } else {
+            self.user_stopped = true;
+            self.stop();
+        }
+    }
+
+    /// Start without reporting "choose devices" errors (used at log-on and for retries,
+    /// when the headset or cable may simply not be ready yet).
+    fn start_quiet(&mut self) {
+        let had_error = self.error.clone();
+        self.start();
+        if self.pipeline.is_none() {
+            self.error = had_error;
+            self.status = "Waiting for the headset and virtual cable…".into();
+        }
     }
 
     /// Re-enumerate devices. Saved devices are re-attached by id, or by name when the id
@@ -197,7 +367,7 @@ impl CosmosApp {
         match cosmos_engine::profile::copy_config(std::path::Path::new(dir), &config_dir()) {
             Ok(n) => {
                 let keep_dir = self.settings.backup_dir.clone();
-                self.settings = std::fs::read_to_string(settings_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+                self.settings = load_settings().0;
                 self.settings.backup_dir = keep_dir;
                 if let Ok(p) = Profile::load(&current_profile_path()) {
                     self.profile_name = p.name.clone();
@@ -235,7 +405,7 @@ impl CosmosApp {
         let cfg = PipelineConfig { source, output: self.settings.output_id.clone(), sample_rate: self.settings.sample_rate, buffer_frames: self.settings.buffer_frames, block: self.settings.block, fifo_ms: self.settings.fifo_ms };
         match Pipeline::start(&cfg, self.profile.clone()) {
             Ok(p) => {
-                self.status = format!("Running: {} ch in → {} ch out @ {} Hz, ≈{:.1} ms added latency", p.input_channels, p.output_channels, p.sample_rate, p.latency_ms);
+                self.status = format!("On · {} ch → binaural · {} kHz · {:.0} ms", p.input_channels, p.sample_rate / 1000, p.latency_ms);
                 self.error = None;
                 self.pipeline = Some(p);
             }
@@ -249,7 +419,7 @@ impl CosmosApp {
 
     pub fn stop(&mut self) {
         if self.pipeline.take().is_some() {
-            self.status = "Stopped".into();
+            self.status = "Off".into();
         }
     }
 
@@ -279,6 +449,86 @@ impl CosmosApp {
         self.profile_name = self.profile.name.clone();
     }
 
+    /// Runs every frame and also while the window is hidden (eframe `logic`).
+    fn background(&mut self, ctx: &egui::Context) {
+        // another launch of Cosmos asked us to show the window
+        if self.show_request.swap(false, Ordering::SeqCst) {
+            self.show(ctx);
+        }
+        let actions = self.tray.as_ref().map(|t| t.poll()).unwrap_or_default();
+        for a in actions {
+            match a {
+                TrayAction::Show => self.show(ctx),
+                TrayAction::ToggleSound => {
+                    let on = !self.is_running();
+                    self.set_sound(on);
+                }
+                TrayAction::ToggleBypass => self.profile.bypass = !self.profile.bypass,
+                TrayAction::Quit => {
+                    self.quitting = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+        // close button: keep running in the tray
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.settings.close_to_tray && self.tray.is_some() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.visible = false;
+        }
+        // keep spatial sound on: retry every 5 s while devices are missing (e.g. right after
+        // log-on, or after the headset was unplugged)
+        if self.settings.autostart && !self.user_stopped && self.pipeline.is_none() {
+            let due = self.last_auto_try.is_none_or(|t| t.elapsed() > Duration::from_secs(5));
+            if due {
+                self.last_auto_try = Some(Instant::now());
+                self.refresh_devices();
+                self.start_quiet();
+            }
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
+        self.follow_volume();
+        self.tick(ctx);
+        let (running, bypass, status) = (self.is_running(), self.profile.bypass, self.status.clone());
+        if let Some(t) = &mut self.tray {
+            t.sync(running, bypass, &status);
+        }
+        if !self.visible {
+            // eframe runs `logic` while hidden only when asked to
+            ctx.request_repaint_after(Duration::from_millis(if running { 200 } else { 1000 }));
+        }
+    }
+
+    /// Apply the Windows volume and mute of the cable to the headset output (polled every
+    /// 100 ms; Windows does not apply a virtual cable's volume to what passes through it).
+    fn follow_volume(&mut self) {
+        let Some(p) = &self.pipeline else {
+            self.windows_volume = None;
+            return;
+        };
+        if self.last_volume_poll.elapsed() < Duration::from_millis(100) {
+            return;
+        }
+        self.last_volume_poll = Instant::now();
+        let target = if self.settings.follow_windows_volume {
+            let src = self.device_name(&self.settings.source_id);
+            let out = self.device_name(&self.settings.output_id);
+            crate::winvol::follow_target(&src, self.settings.source_kind == SourceKind::Capture, &out)
+        } else {
+            None
+        };
+        self.windows_volume = target.and_then(|t| self.volume.read(&t));
+        let db = self.windows_volume.map(|v| v.as_gain_db()).unwrap_or(0.0);
+        p.controller.telemetry.external_gain_db.store(db);
+    }
+
+    fn show(&mut self, ctx: &egui::Context) {
+        self.visible = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
     fn tick(&mut self, ctx: &egui::Context) {
         if let Some(p) = &mut self.pipeline {
             p.controller.apply(&self.profile);
@@ -290,9 +540,13 @@ impl CosmosApp {
                 let msg = p.status.message.lock().map(|m| m.clone()).unwrap_or_default();
                 self.error = Some(format!("Audio stream stopped: {msg}. The device may have been unplugged or changed format."));
                 self.pipeline = None;
-                self.status = "Stopped".into();
+                self.status = "Off".into();
+                // retry soon (auto-start) rather than immediately
+                self.last_auto_try = Some(Instant::now());
             }
-            ctx.request_repaint_after(Duration::from_millis(40));
+            if self.visible {
+                ctx.request_repaint_after(Duration::from_millis(40));
+            }
         }
         self.testlab.poll(ctx);
         // debounce-save the current profile
@@ -323,71 +577,94 @@ impl CosmosApp {
     }
 }
 
-impl eframe::App for CosmosApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        self.tick(&ctx);
-        egui::Panel::top("top").show(ui, |ui| {
+impl CosmosApp {
+    fn nav(&mut self, ui: &mut egui::Ui) {
+        let c = p();
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            let (r, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
+            if let Some(t) = &self.logo {
+                egui::Image::new(t).paint_at(ui, r);
+            }
             ui.add_space(4.0);
+            ui.label(egui::RichText::new("Cosmos 7.1").family(crate::theme::semibold()).size(15.0).color(c.text));
+        });
+        ui.add_space(18.0);
+        for (t, g, label) in NAV {
+            if kit::nav_item(ui, g, label, self.tab == t) {
+                self.tab = t;
+            }
+            ui.add_space(2.0);
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.add_space(12.0);
+            ui.label(kit::weak("  Not affiliated with RedGear or C-Media"));
+            ui.add_space(2.0);
+            let (txt, col) = if self.is_running() {
+                (if self.profile.bypass { "Bypassed (A/B)" } else { "Spatial sound on" }, if self.profile.bypass { c.caution } else { c.success })
+            } else if self.settings.autostart && !self.user_stopped {
+                ("Waiting for devices", c.caution)
+            } else {
+                ("Spatial sound off", c.text3)
+            };
             ui.horizontal(|ui| {
-                ui.heading(egui::RichText::new("COSMOS 7.1").strong().color(crate::widgets::ACCENT));
-                ui.separator();
-                for (t, label) in [(Tab::Dashboard, "Dashboard"), (Tab::Spatial, "Spatial Audio"), (Tab::Gaming, "Gaming Mode"), (Tab::Eq, "Equalizer"), (Tab::Advanced, "Advanced"), (Tab::TestLab, "Test Lab")] {
-                    ui.selectable_value(&mut self.tab, t, label);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let running = self.pipeline.is_some();
-                    if ui.add(egui::Button::new(if running { "■ Stop" } else { "▶ Start" }).min_size(egui::vec2(80.0, 24.0))).clicked() {
-                        if running {
-                            self.stop();
-                        } else {
-                            self.start();
+                ui.add_space(6.0);
+                kit::pill(ui, txt, col);
+            });
+        });
+    }
+}
+
+impl eframe::App for CosmosApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.background(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let c = p();
+        egui::Panel::left("nav")
+            .exact_size(248.0)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(c.bg).inner_margin(egui::Margin { left: 6, right: 6, top: 4, bottom: 4 }))
+            .show(ui, |ui| self.nav(ui));
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            // content layer (Windows 11 apps draw content on a slightly lighter, rounded layer)
+            let rect = ui.max_rect();
+            ui.painter().rect_filled(rect, egui::CornerRadius { nw: 8, ne: 0, sw: 0, se: 0 }, egui::Color32::from_rgb(0x27, 0x27, 0x27));
+            ui.painter().rect_stroke(rect, egui::CornerRadius { nw: 8, ne: 0, sw: 0, se: 0 }, egui::Stroke::new(1.0, c.stroke), egui::StrokeKind::Inside);
+            egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+                let max_w = 1080.0f32;
+                let w = ui.available_width();
+                let side = ((w - max_w) / 2.0).max(0.0) + 32.0;
+                ui.add_space(24.0);
+                ui.horizontal_top(|ui| {
+                    ui.add_space(side);
+                    ui.vertical(|ui| {
+                    ui.set_width((w - 2.0 * side).max(560.0));
+                    if let Some(e) = self.error.clone() {
+                        let mut dismiss = false;
+                        kit::info_bar(ui, kit::Severity::Critical, "Something went wrong", &e, |ui| {
+                            if ui.button("Dismiss").clicked() {
+                                dismiss = true;
+                            }
+                        });
+                        if dismiss {
+                            self.error = None;
                         }
                     }
-                    let mut bypass = self.profile.bypass;
-                    if ui.toggle_value(&mut bypass, "Bypass (A/B)").on_hover_text("Plain stereo downmix, no processing. Use it to compare.").changed() {
-                        self.profile.bypass = bypass;
+                    match self.tab {
+                        Tab::Home => crate::home::ui(self, ui),
+                        Tab::Spatial => crate::tabs::spatial(self, ui),
+                        Tab::Gaming => crate::tabs::gaming(self, ui),
+                        Tab::Eq => crate::tabs::eq(self, ui),
+                        Tab::Settings => crate::tabs::settings(self, ui),
+                        Tab::TestLab => crate::testlab::ui(self, ui),
                     }
-                    ui.label(egui::RichText::new(&self.profile.name).italics());
+                    ui.add_space(28.0);
+                    });
                 });
-            });
-            ui.add_space(2.0);
-        });
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let col = if self.pipeline.is_some() { egui::Color32::from_rgb(90, 200, 120) } else { ui.visuals().weak_text_color() };
-                ui.colored_label(col, "●");
-                ui.label(&self.status);
-                if self.is_building() {
-                    ui.spinner();
-                    ui.label("building HRTF filters…");
-                }
-                if let Some(t) = self.telemetry() {
-                    ui.separator();
-                    ui.label(format!("DSP load {:.1}%", t.cpu_load.load() * 100.0));
-                    let (u, o) = (t.underruns.load(std::sync::atomic::Ordering::Relaxed), t.overruns.load(std::sync::atomic::Ordering::Relaxed));
-                    if u + o > 0 {
-                        ui.colored_label(egui::Color32::from_rgb(230, 170, 60), format!("dropouts {u}/{o}"));
-                    }
-                }
-            });
-            if let Some(e) = self.error.clone() {
-                ui.horizontal(|ui| {
-                    ui.colored_label(egui::Color32::from_rgb(240, 90, 80), format!("⚠ {e}"));
-                    if ui.small_button("dismiss").clicked() {
-                        self.error = None;
-                    }
-                });
-            }
-        });
-        egui::CentralPanel::default_margins().show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| match self.tab {
-                Tab::Dashboard => crate::tabs::dashboard(self, ui),
-                Tab::Spatial => crate::tabs::spatial(self, ui),
-                Tab::Gaming => crate::tabs::gaming(self, ui),
-                Tab::Eq => crate::tabs::eq(self, ui),
-                Tab::Advanced => crate::tabs::advanced(self, ui),
-                Tab::TestLab => crate::testlab::ui(self, ui),
             });
         });
     }
@@ -396,5 +673,35 @@ impl eframe::App for CosmosApp {
         self.save_current_profile();
         self.save_settings();
         self.pipeline = None;
+    }
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_are_migrated_to_run_by_themselves() {
+        // a file from before settings_version existed, with the old opt-in autostart left off
+        let old = r#"{"source_kind":"Loopback","source_id":"","output_id":"","source_name":"","output_name":"","backup_dir":"","sample_rate":48000,"buffer_frames":null,"block":128,"fifo_ms":10.0,"autostart":false}"#;
+        let s = serde_json::from_str::<AppSettings>(old).unwrap();
+        assert_eq!(s.settings_version, 0);
+        let s = s.migrate();
+        assert!(s.autostart && s.start_with_windows && s.close_to_tray && s.follow_windows_volume);
+        assert_eq!(s.settings_version, SETTINGS_VERSION);
+        // a v3 file written by the build that skipped the migration
+        let mut v3 = AppSettings { autostart: false, settings_version: 3, ..AppSettings::default() };
+        v3 = v3.migrate();
+        assert!(v3.autostart);
+        // Competitive FPS profiles saved with the old 1.1 width move to 1.0, once
+        let mut prof = Profile::preset(GamingPreset::CompetitiveFps);
+        prof.spatial.width = 1.1;
+        assert!(migrate_profile(&mut prof, 4));
+        assert_eq!(prof.spatial.width, 1.0);
+        prof.spatial.width = 1.1; // a later deliberate choice is kept
+        assert!(!migrate_profile(&mut prof, 5));
+        // from now on an explicit choice sticks
+        let cur = AppSettings { autostart: false, ..AppSettings::default() }.migrate();
+        assert!(!cur.autostart);
     }
 }

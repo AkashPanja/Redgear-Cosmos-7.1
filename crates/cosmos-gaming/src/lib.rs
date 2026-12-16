@@ -14,11 +14,15 @@
 //!   long-term floor (rain, wind, engine hum, crowd) are lowered by up to 6 dB; bins with onsets
 //!   pass unchanged. This is the only stage that improves the footstep-to-background ratio
 //!   *inside* a band at the same instant (a band gain lifts the step and the background equally).
-//! * Gains are linked across channels (`link`, default 0.8) so the game's panning is kept.
+//! * Footstep detection (`cosmos_dsp::footstep`, inside the STFT stage): recognises footsteps
+//!   from band structure, rhythm and direction and boosts only them, with one identical gain on
+//!   every channel that carries the step (`docs/FOOTSTEPS.md`, measured P 0.99 / R 0.70 on the
+//!   labelled benchmark).
+//! * Gains are linked across channels (`link`, default 1.0) so the game's panning is kept.
 //!
-//! What it cannot do: identify footsteps. A mixed game stream has no semantic labels; reloads,
-//! rain or shell casings in the same bands are lifted too. The goal is better audibility of
-//! *quiet transient detail* relative to loud sustained sound, at matched loudness.
+//! Limits: detection works from the mixed stream, with no game labels. Under loud music or
+//! heavy rain many steps are missed (the dynamics stages still help there), and the first
+//! 7–12 ms of a step come before the decision.
 
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +30,7 @@ use cosmos_dsp::dynamics::DynamicsParams;
 use cosmos_dsp::multiband::{Multiband, MultibandMeters, MultibandParams};
 use cosmos_dsp::transient::TransientParams;
 use cosmos_dsp::ducker::DuckerParams;
+use cosmos_dsp::footstep::{FootstepEvent, FootstepParams};
 use cosmos_dsp::stationary::{StationaryParams, StationarySuppressor};
 use cosmos_dsp::{PlanarBuffer, MAX_CHANNELS};
 
@@ -78,6 +83,13 @@ pub struct GamingParams {
     pub advanced: MultibandParams,
     /// Explicit ambience-suppression settings (Custom + advanced).
     pub advanced_ambience: StationaryParams,
+    /// Footstep detection: enhance only what is recognised as footsteps, in proportion to the
+    /// detection confidence (`docs/FOOTSTEPS.md`).
+    pub footstep_detection: bool,
+    /// Detection sensitivity 0…1 (higher: more and fainter steps, more false detections).
+    pub footstep_sensitivity: f32,
+    /// Explicit footstep-detector settings (Custom + advanced).
+    pub advanced_footstep: FootstepParams,
 }
 
 impl Default for GamingParams {
@@ -89,14 +101,18 @@ impl Default for GamingParams {
             preset,
             footstep_amount: f,
             dynamics_amount: d,
-            link: 0.8,
+            link: 1.0,
             channel_weight: [1.0, 1.0, 0.6, 0.0, 1.0, 1.0, 1.0, 1.0],
             use_advanced: false,
             advanced: MultibandParams::default(),
             advanced_ambience: StationaryParams::default(),
+            footstep_detection: true,
+            footstep_sensitivity: 0.7,
+            advanced_footstep: FootstepParams::default(),
         };
         p.advanced = p.derived();
         p.advanced_ambience = p.derived_ambience();
+        p.advanced_footstep = p.derived_footstep();
         p
     }
 }
@@ -107,6 +123,7 @@ impl GamingParams {
         let mut p = Self { preset, footstep_amount: f, dynamics_amount: d, ..Default::default() };
         p.advanced = p.derived();
         p.advanced_ambience = p.derived_ambience();
+        p.advanced_footstep = p.derived_footstep();
         p
     }
 
@@ -128,8 +145,8 @@ impl GamingParams {
         };
         let mid = DynamicsParams {
             comp_enabled: d > 0.0,
-            comp_threshold_db: -16.0,
-            comp_ratio: 1.0 + 1.0 * d,
+            comp_threshold_db: -16.0 - 6.0 * d,
+            comp_ratio: 1.0 + 2.0 * d,
             comp_knee_db: 6.0,
             up_enabled: f > 0.0,
             up_threshold_db: -38.0,
@@ -140,8 +157,8 @@ impl GamingParams {
         };
         let high = DynamicsParams {
             comp_enabled: d > 0.0,
-            comp_threshold_db: -18.0,
-            comp_ratio: 1.0 + 1.0 * d,
+            comp_threshold_db: -18.0 - 4.0 * d,
+            comp_ratio: 1.0 + 2.0 * d,
             comp_knee_db: 6.0,
             up_enabled: f > 0.0,
             up_threshold_db: -42.0,
@@ -163,14 +180,35 @@ impl GamingParams {
                 TransientParams { enabled: f > 0.0, attack_amount: 0.25 * f, max_gain_db: 3.0 * f, gate_db: -65.0 },
                 TransientParams { enabled: f > 0.0, attack_amount: 0.6 * f, max_gain_db: 6.0 * f, gate_db: -65.0 },
             ],
-            low_duck: DuckerParams { enabled: d > 0.0, threshold_db: -30.0, ratio: 2.0, max_depth_db: 6.0 * d, attack_ms: 10.0, release_ms: 300.0 },
+            transient_linked: link >= 0.99,
+            low_duck: DuckerParams { enabled: d > 0.0, threshold_db: -30.0 - 4.0 * d, ratio: 2.0, max_depth_db: 10.0 * d, attack_ms: 10.0, release_ms: 300.0 },
         }
     }
 
     /// Ambience suppression derived from the footstep macro: up to 6 dB at full amount.
     pub fn derived_ambience(&self) -> StationaryParams {
         let f = self.footstep_amount.clamp(0.0, 1.0);
-        StationaryParams { enabled: f > 0.0, depth_db: 6.0 * f, ..Default::default() }
+        StationaryParams { enabled: f > 0.0, depth_db: 6.0 * f, link: if self.link >= 0.99 { 1.0 } else { 0.0 }, ..Default::default() }
+    }
+
+    /// Footstep detector settings derived from the footstep macro.
+    pub fn derived_footstep(&self) -> FootstepParams {
+        let f = self.footstep_amount.clamp(0.0, 1.0);
+        FootstepParams {
+            enabled: self.footstep_detection && f > 0.0,
+            sensitivity: self.footstep_sensitivity.clamp(0.0, 1.0),
+            strength_db: 6.0 * f,
+            dip_db: 2.0 * f,
+            ..Default::default()
+        }
+    }
+
+    pub fn effective_footstep(&self) -> FootstepParams {
+        if self.preset == GamingPreset::Custom && self.use_advanced {
+            FootstepParams { enabled: self.footstep_detection && self.advanced_footstep.enabled, ..self.advanced_footstep }
+        } else {
+            self.derived_footstep()
+        }
     }
 
     pub fn effective_ambience(&self) -> StationaryParams {
@@ -195,6 +233,7 @@ impl GamingParams {
 pub struct GamingProcessor {
     amb: StationarySuppressor,
     amb_params: StationaryParams,
+    fs_params: FootstepParams,
     mb: Multiband,
     enabled: bool,
     weights: [f32; MAX_CHANNELS],
@@ -206,6 +245,7 @@ impl GamingProcessor {
         let mut s = Self {
             amb: StationarySuppressor::new(sample_rate, 8, amb_params),
             amb_params,
+            fs_params: params.effective_footstep(),
             mb: Multiband::new(sample_rate, 8, max_block, params.effective()),
             enabled: params.enabled,
             weights: params.channel_weight,
@@ -225,6 +265,7 @@ impl GamingProcessor {
         self.amb.set_weights(&w);
         self.amb_params = p.effective_ambience();
         self.amb.set_params(self.amb_params);
+        self.fs_params = p.effective_footstep();
         self.mb.set_params(p.effective());
     }
 
@@ -242,6 +283,8 @@ impl GamingProcessor {
         if want.enabled != self.amb.params().enabled {
             self.amb.set_params(want);
         }
+        let fp = FootstepParams { enabled: on && self.fs_params.enabled, ..self.fs_params };
+        self.amb.set_footstep_params(fp);
         self.amb.process(buf);
         if on {
             self.mb.process(buf, &self.weights);
@@ -253,6 +296,22 @@ impl GamingProcessor {
         self.amb.meter_db
     }
 
+    /// Footsteps recognised so far (confidence ≥ 0.5).
+    pub fn footsteps_recognised(&self) -> u64 {
+        self.amb.footstep().confident_total
+    }
+
+    /// Current footstep-enhancement confidence (0…1).
+    pub fn footstep_confidence(&self) -> f32 {
+        self.amb.footstep().confidence
+    }
+
+    /// Footstep onsets detected so far (count) and the most recent ones.
+    pub fn footstep_events(&self) -> (u64, impl Iterator<Item = &FootstepEvent>) {
+        let d = self.amb.footstep();
+        (d.events_total, d.recent_events())
+    }
+
     pub fn meters(&self) -> &MultibandMeters {
         &self.mb.meters
     }
@@ -261,7 +320,6 @@ impl GamingProcessor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cosmos_dsp::util::lin_to_db;
 
     fn noise(seed: &mut u32) -> f32 {
         *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -277,8 +335,10 @@ mod tests {
         assert!(!m.dynamics[2].up_enabled);
     }
 
-    /// Quiet high-band clicks on BL under a loud steady front bed: the click must gain level
-    /// relative to the bed, and the BL/BR inter-channel ratio of a panned click must be kept.
+    /// Quiet rhythmic clicks on BL/BR under a loud steady front bed: the clicks must gain level
+    /// relative to the bed (masking), and the BL/BR ratio of the panned click must be kept.
+    /// (Gains are fully linked, so the bed's compression applies to the clicks too; what
+    /// matters for audibility is the click-to-bed ratio.)
     #[test]
     fn lifts_quiet_transients_and_keeps_panning() {
         let fs = 48_000.0;
@@ -286,9 +346,8 @@ mod tests {
         let mut g = GamingProcessor::new(fs, 480, &p);
         let mut buf = PlanarBuffer::new(8, 480);
         let mut seed = 3u32;
-        let mut click_in = 0.0f32;
-        let mut click_out_bl = 0.0f32;
-        let mut click_out_br = 0.0f32;
+        // energies over the last 100 blocks (BL/BR carry only the clicks, FL only the bed)
+        let (mut click_in, mut click_bl, mut click_br, mut bed_in, mut bed_out) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
         for blk in 0..400 {
             buf.clear();
             for i in 0..480 {
@@ -296,27 +355,30 @@ mod tests {
                 let bed = 0.3 * noise(&mut seed);
                 buf.set(0, i, bed);
                 buf.set(1, i, bed);
-                // 5 ms click burst at -40 dBFS-ish every 0.5 s, panned BL:BR = 1 : 0.5
+                // footstep-like burst (−40 dBFS, ~15 ms decay) every 0.5 s, panned BL:BR = 1 : 0.5
                 let t = n % 24_000;
-                let click = if t < 240 { 0.01 * noise(&mut seed) * (1.0 - t as f32 / 240.0) } else { 0.0 };
+                let click = if t < 2400 { 0.01 * noise(&mut seed) * (-(t as f32) / 720.0).exp() } else { 0.0 };
                 buf.set(4, i, click);
                 buf.set(5, i, click * 0.5);
-                if blk > 300 && t < 240 {
-                    click_in = click_in.max(click.abs());
+                if blk > 300 {
+                    click_in += (click * click) as f64;
+                    bed_in += (bed * bed) as f64;
                 }
             }
             g.process(&mut buf, true);
             if blk > 300 {
                 for i in 0..480 {
-                    click_out_bl = click_out_bl.max(buf.get(4, i).abs());
-                    click_out_br = click_out_br.max(buf.get(5, i).abs());
+                    click_bl += (buf.get(4, i) * buf.get(4, i)) as f64;
+                    click_br += (buf.get(5, i) * buf.get(5, i)) as f64;
+                    bed_out += (buf.get(0, i) * buf.get(0, i)) as f64;
                 }
             }
         }
-        let lift = lin_to_db(click_out_bl) - lin_to_db(click_in);
-        assert!(lift > 2.0, "click lift {lift} dB");
-        let ratio = lin_to_db(click_out_bl / click_out_br);
-        assert!((ratio - 6.02).abs() < 2.0, "panning ratio {ratio} dB (expected ~6)");
+        let db = |e: f64| 10.0 * e.max(1e-30).log10() as f32;
+        let lift = (db(click_bl) - db(bed_out)) - (db(click_in) - db(bed_in));
+        assert!(lift > 2.0, "click-to-bed lift {lift} dB");
+        let ratio = db(click_bl) - db(click_br);
+        assert!((ratio - 6.02).abs() < 0.5, "panning ratio {ratio} dB (expected ~6)");
     }
 
     #[test]

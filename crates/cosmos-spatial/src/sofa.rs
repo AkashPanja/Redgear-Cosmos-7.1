@@ -1,28 +1,15 @@
-//! SOFA (AES69) HRTF loading via the vendored libmysofa.
+//! SOFA (AES69) HRTF loading, in pure Rust (HDF5 via the `hdf5-reader` crate).
 //!
 //! Coordinates: we keep SOFA's convention internally for datasets — azimuth in degrees,
 //! counter-clockwise from the front (+90 = left), elevation +up. Public speaker APIs in
 //! [`crate::layout`] use the "compass" convention (+ = right) and convert.
+//!
+//! Behaviour matches the libmysofa-based loader this replaced (`mysofa_load` +
+//! `mysofa_check` + `mysofa_tospherical`): SimpleFreeFieldHRIR only, values as f32,
+//! cartesian source positions converted to spherical with azimuth in [0, 360).
 
-use std::ffi::{c_char, c_int, CStr, CString};
+use hdf5_reader::Hdf5File;
 use std::path::Path;
-
-#[repr(C)]
-struct MysofaHrtf {
-    _private: [u8; 0],
-}
-
-extern "C" {
-    fn cosmos_sofa_load_file(path: *const c_char, err: *mut c_int) -> *mut MysofaHrtf;
-    fn cosmos_sofa_load_bytes(data: *const c_char, size: usize, err: *mut c_int) -> *mut MysofaHrtf;
-    fn cosmos_sofa_dims(h: *const MysofaHrtf, m: *mut u32, r: *mut u32, n: *mut u32);
-    fn cosmos_sofa_samplerate(h: *const MysofaHrtf) -> f32;
-    fn cosmos_sofa_ir(h: *const MysofaHrtf, count: *mut u32) -> *const f32;
-    fn cosmos_sofa_positions(h: *const MysofaHrtf, count: *mut u32) -> *const f32;
-    fn cosmos_sofa_delays(h: *const MysofaHrtf, count: *mut u32) -> *const f32;
-    fn cosmos_sofa_attribute(h: *const MysofaHrtf, name: *const c_char) -> *const c_char;
-    fn cosmos_sofa_free(h: *mut MysofaHrtf);
-}
 
 /// Built-in default HRTF: MIT KEMAR (normal pinna), Gardner & Martin 1994, as distributed
 /// with libmysofa. See `assets/hrtf/README.md` for attribution.
@@ -30,14 +17,16 @@ pub static DEFAULT_SOFA: &[u8] = include_bytes!("../../../assets/hrtf/MIT_KEMAR_
 
 #[derive(Debug)]
 pub enum SofaError {
-    Open(i32),
+    /// File missing, unreadable, or not HDF5.
+    Open(String),
+    /// Valid HDF5 but not a SOFA file this loader supports.
     Unsupported(String),
 }
 
 impl std::fmt::Display for SofaError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SofaError::Open(code) => write!(f, "libmysofa error {code} (file missing, not SOFA, or not SimpleFreeFieldHRIR)"),
+            SofaError::Open(e) => write!(f, "cannot open SOFA file ({e})"),
             SofaError::Unsupported(s) => write!(f, "unsupported SOFA content: {s}"),
         }
     }
@@ -57,13 +46,6 @@ pub struct HrirDataset {
     pub ir: Vec<f32>,
 }
 
-struct Handle(*mut MysofaHrtf);
-impl Drop for Handle {
-    fn drop(&mut self) {
-        unsafe { cosmos_sofa_free(self.0) }
-    }
-}
-
 impl HrirDataset {
     pub fn count(&self) -> usize {
         self.positions.len()
@@ -80,54 +62,72 @@ impl HrirDataset {
     }
 
     pub fn from_file(path: &Path) -> Result<Self, SofaError> {
-        let c = CString::new(path.to_string_lossy().as_bytes()).map_err(|_| SofaError::Unsupported("path contains NUL".into()))?;
-        let mut err: c_int = 0;
-        let h = unsafe { cosmos_sofa_load_file(c.as_ptr(), &mut err) };
-        if h.is_null() {
-            return Err(SofaError::Open(err));
-        }
+        // Read into memory (SOFA files are small) so the file is not kept mapped or locked.
+        let data = std::fs::read(path).map_err(|e| SofaError::Open(e.to_string()))?;
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        Self::from_handle(Handle(h), name)
+        let f = Hdf5File::from_vec(data).map_err(|e| SofaError::Open(e.to_string()))?;
+        Self::from_hdf5(&f, name)
     }
 
     pub fn from_bytes(data: &[u8], name: &str) -> Result<Self, SofaError> {
-        let mut err: c_int = 0;
-        let h = unsafe { cosmos_sofa_load_bytes(data.as_ptr() as *const c_char, data.len(), &mut err) };
-        if h.is_null() {
-            return Err(SofaError::Open(err));
-        }
-        Self::from_handle(Handle(h), name.to_string())
+        let f = Hdf5File::from_bytes(data).map_err(|e| SofaError::Open(e.to_string()))?;
+        Self::from_hdf5(&f, name.to_string())
     }
 
-    fn from_handle(h: Handle, name: String) -> Result<Self, SofaError> {
-        let (mut m, mut r, mut n) = (0u32, 0u32, 0u32);
-        unsafe { cosmos_sofa_dims(h.0, &mut m, &mut r, &mut n) };
+    fn from_hdf5(f: &Hdf5File, name: String) -> Result<Self, SofaError> {
+        let un = |s: String| SofaError::Unsupported(s);
+        let root = f.root_group().map_err(|e| SofaError::Open(e.to_string()))?;
+        let gattr = |n: &str| root.attribute(n).ok().and_then(|a| a.read_string().ok()).map(|s| s.trim_end_matches('\0').to_string());
+        if gattr("Conventions").as_deref() != Some("SOFA") {
+            return Err(un("not a SOFA file (Conventions attribute missing)".into()));
+        }
+        match gattr("SOFAConventions").as_deref() {
+            Some("SimpleFreeFieldHRIR") => {}
+            other => return Err(un(format!("convention {:?} (need SimpleFreeFieldHRIR)", other.unwrap_or("none")))),
+        }
+
+        // Data.IR: [M, R, N]
+        let ir_ds = f.dataset("Data.IR").map_err(|e| un(format!("Data.IR: {e}")))?;
+        let shape = ir_ds.shape().to_vec();
+        if shape.len() != 3 {
+            return Err(un(format!("Data.IR has {} dimensions (need M x R x N)", shape.len())));
+        }
+        let (m, r, n) = (shape[0] as usize, shape[1] as usize, shape[2] as usize);
         if r != 2 {
-            return Err(SofaError::Unsupported(format!("{r} receivers (need 2 ears)")));
+            return Err(un(format!("{r} receivers (need 2 ears)")));
         }
-        let (m, n) = (m as usize, n as usize);
-        let fs = unsafe { cosmos_sofa_samplerate(h.0) };
+        if m == 0 || n == 0 {
+            return Err(un("empty Data.IR".into()));
+        }
+        let src = read_f32(f, "Data.IR")?;
+        if src.len() != m * 2 * n {
+            return Err(un("IR array size mismatch".into()));
+        }
+
+        let fs = read_f32(f, "Data.SamplingRate")?.first().copied().unwrap_or(0.0);
         if !(8000.0..=384_000.0).contains(&fs) {
-            return Err(SofaError::Unsupported(format!("sample rate {fs}")));
+            return Err(un(format!("sample rate {fs}")));
         }
-        let mut cnt = 0u32;
-        let irp = unsafe { cosmos_sofa_ir(h.0, &mut cnt) };
-        if irp.is_null() || cnt as usize != m * 2 * n {
-            return Err(SofaError::Unsupported("IR array size mismatch".into()));
+
+        // SourcePosition: [M, 3], spherical (deg, deg, m) or cartesian (m).
+        let pos_ds = f.dataset("SourcePosition").map_err(|e| un(format!("SourcePosition: {e}")))?;
+        let pos_type = pos_ds.attribute("Type").ok().and_then(|a| a.read_string().ok()).unwrap_or_default();
+        let pos = read_f32(f, "SourcePosition")?;
+        if pos.len() < m * 3 {
+            return Err(un("source positions".into()));
         }
-        let src = unsafe { std::slice::from_raw_parts(irp, cnt as usize) };
-        let pp = unsafe { cosmos_sofa_positions(h.0, &mut cnt) };
-        if pp.is_null() || (cnt as usize) < m * 3 {
-            return Err(SofaError::Unsupported("source positions".into()));
-        }
-        let pos = unsafe { std::slice::from_raw_parts(pp, m * 3) };
-        let positions: Vec<[f32; 3]> = pos.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
-        let dp = unsafe { cosmos_sofa_delays(h.0, &mut cnt) };
-        let delays = if dp.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(dp, cnt as usize) } };
+        let cartesian = pos_type.trim_end_matches('\0').eq_ignore_ascii_case("cartesian");
+        let positions: Vec<[f32; 3]> = pos[..m * 3]
+            .chunks_exact(3)
+            .map(|c| if cartesian { cart_to_sph([c[0], c[1], c[2]]) } else { [c[0], c[1], c[2]] })
+            .collect();
+
+        // Data.Delay: [1, R] or [M, R] samples; optional.
+        let delays = if f.dataset("Data.Delay").is_ok() { read_f32(f, "Data.Delay")? } else { Vec::new() };
 
         // Apply Data.Delay (integer part) so every IR carries its own onset.
         let mut extra = 0usize;
-        for d in delays {
+        for d in &delays {
             extra = extra.max(d.max(0.0).round() as usize);
         }
         let len = n + extra;
@@ -146,19 +146,30 @@ impl HrirDataset {
                 dst.copy_from_slice(s);
             }
         }
-        let _ = attribute(&h, "Title");
         Ok(Self { name, sample_rate: fs, len, positions, ir })
     }
 }
 
-fn attribute(h: &Handle, name: &str) -> Option<String> {
-    let c = CString::new(name).ok()?;
-    let p = unsafe { cosmos_sofa_attribute(h.0, c.as_ptr()) };
-    if p.is_null() {
-        None
-    } else {
-        Some(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
+/// Read a numeric dataset as f32 in row-major order (stored as f64 or f32 in SOFA files).
+fn read_f32(f: &Hdf5File, path: &str) -> Result<Vec<f32>, SofaError> {
+    let ds = f.dataset(path).map_err(|e| SofaError::Unsupported(format!("{path}: {e}")))?;
+    match ds.read_array::<f64>() {
+        Ok(a) => Ok(a.iter().map(|&v| v as f32).collect()),
+        Err(_) => ds
+            .read_array::<f32>()
+            .map(|a| a.iter().copied().collect())
+            .map_err(|e| SofaError::Unsupported(format!("{path}: {e}"))),
     }
+}
+
+/// Cartesian (x front, y left, z up) to SOFA spherical, as libmysofa's `mysofa_c2s`:
+/// azimuth in [0, 360), elevation in degrees, radius in metres.
+fn cart_to_sph(c: [f32; 3]) -> [f32; 3] {
+    let [x, y, z] = c;
+    let r = (x * x + y * y + z * z).sqrt();
+    let theta = z.atan2((x * x + y * y).sqrt());
+    let phi = y.atan2(x);
+    [(phi.to_degrees() + 360.0) % 360.0, theta.to_degrees(), r]
 }
 
 /// Unit vector for SOFA spherical (az CCW from front, el up): x front, y left, z up.
@@ -186,6 +197,16 @@ mod tests {
             .unwrap();
         let e = |x: &[f32]| x.iter().map(|v| v * v).sum::<f32>();
         assert!(e(d.ear(m, 0)) > 4.0 * e(d.ear(m, 1)));
+    }
+
+    #[test]
+    fn cartesian_conversion_matches_libmysofa() {
+        let s = cart_to_sph([0.0, 1.0, 0.0]);
+        assert!((s[0] - 90.0).abs() < 1e-4 && s[1].abs() < 1e-4 && (s[2] - 1.0).abs() < 1e-6);
+        let s = cart_to_sph([0.0, -2.0, 0.0]);
+        assert!((s[0] - 270.0).abs() < 1e-4 && (s[2] - 2.0).abs() < 1e-6);
+        let s = cart_to_sph([1.0, 0.0, 1.0]);
+        assert!(s[0].abs() < 1e-4 && (s[1] - 45.0).abs() < 1e-4);
     }
 
     #[test]

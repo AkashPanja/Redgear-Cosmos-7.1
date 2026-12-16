@@ -170,7 +170,8 @@ impl TestLab {
 }
 
 pub fn ui(app: &mut CosmosApp, ui: &mut egui::Ui) {
-    ui.heading("Blind localisation test");
+    crate::kit::page_header(ui, "Test lab", "Blind listening tests: hear a sound, click where it came from. Compare HRTFs and settings with real numbers.");
+    ui.label(crate::kit::strong("Blind localisation test"));
     ui.label(RichText::new("Stimuli come from random directions, rendered by your current profile and by a plain-HRIR reference, at equal loudness and in random order. You are not told which system played. Click where you heard the sound. This is the honest way to check whether the processing actually helps you.").color(ui.visuals().weak_text_color()));
     ui.add_space(6.0);
     let running_prepare = app.testlab.job.is_some();
@@ -272,7 +273,8 @@ pub fn ui(app: &mut CosmosApp, ui: &mut egui::Ui) {
 fn results(ui: &mut egui::Ui, t: &mut TestLab) {
     let p = t.prepared.as_ref().unwrap();
     ui.add_space(8.0);
-    ui.heading("Results");
+    ui.add_space(8.0);
+    ui.label(crate::kit::strong("Results"));
     egui::Grid::new("res").striped(true).num_columns(5).spacing([16.0, 4.0]).show(ui, |ui| {
         for h in ["System", "Trials", "Mean azimuth error", "Front/back confusions", "Mean lateral error"] {
             ui.label(RichText::new(h).strong());

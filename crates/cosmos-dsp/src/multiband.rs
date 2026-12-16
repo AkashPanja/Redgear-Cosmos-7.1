@@ -23,6 +23,9 @@ pub struct MultibandParams {
     pub transient: [TransientParams; BANDS],
     /// Duck the LOW band using the linked LOW-band level as key (masking reduction).
     pub low_duck: DuckerParams,
+    /// Transient shaping keyed by the loudest channel and applied equally to all channels
+    /// (keeps the game's panning); `false` = per-channel shaping (legacy).
+    pub transient_linked: bool,
 }
 
 impl Default for MultibandParams {
@@ -35,6 +38,7 @@ impl Default for MultibandParams {
             dynamics: [DynamicsParams::default(); BANDS],
             transient: [TransientParams::default(); BANDS],
             low_duck: DuckerParams::default(),
+            transient_linked: false,
         }
     }
 }
@@ -131,7 +135,20 @@ impl Multiband {
             self.dyn_[b].process(&mut self.bands[b], weights);
             self.meters.band_gain_db[b] = self.dyn_[b].gain_db;
             let tp = self.params.transient[b];
-            if tp.enabled {
+            if tp.enabled && self.params.transient_linked {
+                let sh = &mut self.trans[b][0];
+                for i in 0..n {
+                    let mut key = 0.0f32;
+                    for c in 0..nch {
+                        key = key.max(self.bands[b].get(c, i).abs());
+                    }
+                    let g = db_to_lin(sh.gain_db(key, &tp));
+                    for c in 0..nch {
+                        let v = self.bands[b].get(c, i) * g;
+                        self.bands[b].set(c, i, v);
+                    }
+                }
+            } else if tp.enabled {
                 for c in 0..nch {
                     let w = weights[c];
                     let sh = &mut self.trans[b][c];

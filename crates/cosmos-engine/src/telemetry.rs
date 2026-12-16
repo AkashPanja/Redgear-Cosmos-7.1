@@ -30,6 +30,9 @@ pub struct Telemetry {
     /// Average STFT ambience attenuation (dB, ≤ 0).
     pub ambience_db: AtomicF32,
     pub limiter_gr_db: AtomicF32,
+    /// Footstep-enhancement confidence (0…1) and footsteps recognised so far.
+    pub footstep_confidence: AtomicF32,
+    pub footsteps: AtomicU64,
     /// DSP time / real-time budget of the last callback (0…1+).
     pub cpu_load: AtomicF32,
     pub cpu_load_peak: AtomicF32,
@@ -41,6 +44,10 @@ pub struct Telemetry {
     pub overruns: AtomicU64,
     pub filters_ready: AtomicBool,
     pub building_filters: AtomicBool,
+    /// Volume set from outside the profile (written by the app, read by the engine):
+    /// dB, 0 = unity (the default), at or below -100 = muted. The app uses it to follow
+    /// the Windows volume of the virtual cable, which Windows does not apply itself.
+    pub external_gain_db: AtomicF32,
 }
 
 impl Telemetry {

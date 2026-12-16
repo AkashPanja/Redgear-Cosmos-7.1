@@ -2,6 +2,7 @@
 //! new settings arrive as boxed values over a wait-free SPSC queue and the replaced boxes are
 //! sent back on a second queue so they are dropped on the control thread.
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -44,6 +45,8 @@ pub struct EngineRt {
     eq: ParametricEq,
     limiter: Limiter,
     master: f32,
+    /// Current external volume (linear), ramped towards `telemetry.external_gain_db`.
+    ext_gain: f32,
     src_channels: usize,
     telemetry: Arc<Telemetry>,
 }
@@ -61,6 +64,7 @@ impl EngineRt {
             eq: ParametricEq::new(sample_rate, &profile.eq),
             limiter: Limiter::new(sample_rate, profile.output.ceiling_db, 1.5, 80.0),
             master: 1.0,
+            ext_gain: 1.0,
             src_channels: 8,
             profile: Box::new(profile),
             telemetry,
@@ -189,10 +193,18 @@ impl EngineRt {
         if !bypass {
             self.eq.process(&mut self.out);
         }
-        if self.master != 1.0 {
+        // external volume (Windows volume of the cable), ramped over the chunk to avoid clicks
+        let ext_db = self.telemetry.external_gain_db.load();
+        let target = if ext_db <= -100.0 { 0.0 } else { db_to_lin(ext_db.min(12.0)) };
+        let (from, to) = (self.ext_gain, target);
+        self.ext_gain = target;
+        if self.master != 1.0 || from != 1.0 || to != 1.0 {
             for c in 0..2 {
-                for v in self.out.ch_mut(c) {
-                    *v *= self.master;
+                let out = self.out.ch_mut(c);
+                let n = out.len().max(1) as f32;
+                for (i, v) in out.iter_mut().enumerate() {
+                    let g = from + (to - from) * (i as f32 + 1.0) / n;
+                    *v *= self.master * g;
                 }
             }
         }
@@ -209,6 +221,8 @@ impl EngineRt {
         }
         t.duck_db.store(m.duck_db);
         t.ambience_db.store(self.gaming.ambience_db());
+        t.footstep_confidence.store(self.gaming.footstep_confidence());
+        t.footsteps.store(self.gaming.footsteps_recognised(), Ordering::Relaxed);
     }
 
     /// Process planar canonical 8-channel input directly (offline rendering / tests).

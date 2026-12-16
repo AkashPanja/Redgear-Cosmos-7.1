@@ -13,6 +13,7 @@ pub mod crossover;
 pub mod ducker;
 pub mod dynamics;
 pub mod envelope;
+pub mod footstep;
 pub mod limiter;
 pub mod meter;
 pub mod multiband;

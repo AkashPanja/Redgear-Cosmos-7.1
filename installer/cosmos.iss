@@ -6,7 +6,8 @@
 ;   * copies cosmos.exe, cosmos-cli.exe, documentation and licences to Program Files
 ;     (or the user's local programs folder when installed without admin rights)
 ;   * backs up any existing Cosmos configuration (%APPDATA%\CosmosAudio) before installing
-;   * creates Start-menu (and optional desktop / log-on) shortcuts
+;   * creates Start-menu (and optional desktop) shortcuts; Cosmos itself adds a per-user
+;     log-on entry (Settings > Start with Windows), removed again on uninstall
 ; What it never does:
 ;   * install, replace or modify any driver (the RedGear / C-Media driver is left untouched)
 ;   * change Windows audio settings
@@ -16,7 +17,10 @@
 #define AppName "Cosmos 7.1"
 #define AppVersion "0.1.0"
 #define AppExe "cosmos.exe"
-#define BinDir "..\target\x86_64-pc-windows-gnu\release"
+; Cross-build output by default; a native Windows build passes /DBinDir=..\target\release
+#ifndef BinDir
+  #define BinDir "..\target\x86_64-pc-windows-gnu\release"
+#endif
 
 [Setup]
 AppId={{6C1C1E4B-7E5B-4E8C-9C0B-3B0A5F2C7A71}
@@ -34,13 +38,13 @@ OutputBaseFilename=Cosmos-7.1-{#AppVersion}-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\crates\cosmos-app\icons\cosmos.ico
 LicenseFile=..\LICENSE-MIT
 UninstallDisplayIcon={app}\{#AppExe}
-CloseApplications=yes
+CloseApplications=no
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
-Name: "autostart"; Description: "Start Cosmos when I log on"; Flags: unchecked
 
 [Files]
 Source: "{#BinDir}\cosmos.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -52,7 +56,6 @@ Source: "..\docs\*.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\scripts\make-kit.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\kit\*"; DestDir: "{app}\scripts\kit"; Flags: ignoreversion
 Source: "..\docs\results\*.md"; DestDir: "{app}\docs\results"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "..\third_party\libmysofa\LICENSE"; DestDir: "{app}\licenses"; DestName: "libmysofa-LICENSE.txt"; Flags: ignoreversion
 Source: "..\assets\hrtf\README.md"; DestDir: "{app}\licenses"; DestName: "MIT-KEMAR-HRTF.md"; Flags: ignoreversion
 
 [Icons]
@@ -60,10 +63,15 @@ Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{group}\Documentation"; Filename: "{app}\docs"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
-Name: "{userstartup}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: autostart
+
+[Registry]
+; Cosmos adds this log-on entry itself (Settings > Start with Windows); remove it on uninstall.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "Cosmos 7.1"; ValueType: none; Flags: uninsdeletevalue dontcreatekey
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+; silent installs and updates: start in the background (tray) so sound keeps working
+Filename: "{app}\{#AppExe}"; Parameters: "--background"; Flags: nowait runasoriginaluser; Check: WizardSilent
 
 [Code]
 function ConfigDir(): String;
@@ -83,6 +91,28 @@ begin
     Exec(ExpandConstant('{sys}\xcopy.exe'), '"' + ConfigDir() + '" "' + Dest + '\" /E /I /Q /Y', '', SW_HIDE, ewWaitUntilTerminated, Code);
     Log(Format('%s: configuration backed up to %s (xcopy exit %d)', [Reason, Dest, Code]));
   end;
+end;
+
+{ Cosmos hides to the tray when asked to close, so the Restart Manager cannot close it.
+  End it directly before files are replaced (settings and profiles are already saved). }
+procedure StopCosmos();
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM cosmos.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(500);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopCosmos();
+  Result := '';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  StopCosmos();
+  Result := True;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

@@ -88,8 +88,7 @@ added *after* dynamics so compressors can never flatten them.
 | `serde` + `serde_json` | Profiles / config | MIT/Apache | mature | **Use** |
 | `rtrb` | Wait-free SPSC ring buffer between capture and render callbacks | MIT/Apache | mature | **Use** |
 | `hound` | WAV read/write for tests/CLI | Apache-2.0 | mature | **Use** |
-| libmysofa (C, via `cc`) | SOFA (AES69) loading | BSD-3-Clause | active | **Use**, vendored, built from source |
-| `libz-sys` (static) | zlib for libmysofa | MIT/Apache + zlib | mature | **Use** |
+| `hdf5-reader` | SOFA (AES69) loading: pure-Rust HDF5 reader, no C | MIT/Apache | active | **Use** (replaced vendored libmysofa + `libz-sys`; output byte-identical on 5 SOFA files) |
 
 ## 7. Reference repositories — inspection results
 
@@ -99,7 +98,7 @@ added *after* dynamics so compressors can never flatten them.
 | **ValveSoftware/steam-audio** | Apache-2.0 | `core/src/core/hrtf_database.cpp`, `binaural_effect.cpp`, `overlap_save_convolution_effect.cpp`, `sofa_hrtf_map.cpp`: SOFA loading, nearest/bilinear HRTF interpolation in magnitude/phase domain, overlap-save FFT convolution, spatial blend, min-phase option | **Algorithms re-implemented** (overlap-save, magnitude interpolation idea, spatial blend). C++ SDK not linked: large dependency, our 8 fixed directions don't need its runtime |
 | **kcat/openal-soft** | LGPL-2.1 (library); BSD-3/Apache parts | `core/hrtf.cpp`: HRIRs stored **minimum-phase + separate integer/fractional delays**, 4-point blending; `utils/makemhr`: **diffuse-field equalisation** (power average over sphere, range-limited inverse); `uhjfilter`, ambisonic decode | **Algorithms re-implemented** (min-phase + ITD split, DFE with limited dynamic range). Not linked (LGPL dynamic-linking obligations, not needed) |
 | **moondin/footstep-sound-enhancer** | **No license file** (all rights reserved by default) | Python: 4th-order Butterworth band-pass 200–800 Hz, RMS > threshold ⇒ multiply *whole* stereo buffer by 2 and `tanh` clip | **Rejected.** Algorithm boosts every loud sound in the band (including gunfire), adds clipping distortion, gain-pumps the whole mix, ignores direction. Serves as a "what not to do" baseline |
-| **hoene/libmysofa** | BSD-3-Clause | Pure-C HDF5 subset reader for SOFA, checks, k-d tree lookup, interpolation, min-phase, loudness normalisation; ships `MIT_KEMAR_normal_pinna.sofa` | **Used** (vendored, compiled via `cc`). Ships the default HRTF |
+| **hoene/libmysofa** | BSD-3-Clause | Pure-C HDF5 subset reader for SOFA, checks, k-d tree lookup, interpolation, min-phase, loudness normalisation; ships `MIT_KEMAR_normal_pinna.sofa` | Was used (vendored C); **replaced** by a pure-Rust loader with identical output. Still the source of the bundled KEMAR file |
 
 Also inspected: `videolabs/libspatialaudio` (LGPL, MIT-licensed MIT-KEMAR tables) and the
 SADIE subset in `resonance-audio` (Apache-2.0, SH-domain only) — not used.

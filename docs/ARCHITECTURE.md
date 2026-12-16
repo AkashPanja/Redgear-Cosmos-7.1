@@ -7,7 +7,7 @@ only `cosmos-audio` and `cosmos-app` touch the operating system.
 crates/
   cosmos-dsp      DSP primitives: biquads, LR4 crossovers, envelopes, dynamics, noise floor,
                   limiter, transient shaper, ducker, multiband, PEQ, STFT ambience suppression
-  cosmos-spatial  SOFA loading (libmysofa, vendored C), HRIR preparation, partitioned
+  cosmos-spatial  SOFA loading (pure Rust, hdf5-reader), HRIR preparation, partitioned
                   convolution, 7.1 → binaural renderer
   cosmos-gaming   Gaming Enhancement: presets → ambience suppression + multiband processing
   cosmos-engine   real-time processor (EngineRt) + non-real-time controller, profiles, telemetry

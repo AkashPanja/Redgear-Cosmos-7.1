@@ -44,6 +44,14 @@ impl DriftCompensator {
         self.target_fill as usize
     }
 
+    /// Start reading afresh after the source was quiet: forget the old samples and the
+    /// fill history (the clock-drift estimate is kept).
+    pub fn resync(&mut self, fill_frames: usize) {
+        self.hist.fill(0.0);
+        self.frac = 1.0;
+        self.smoothed = fill_frames as f64;
+    }
+
     /// Update the ratio from the current FIFO fill (frames) before producing `frames` frames.
     pub fn update(&mut self, fill_frames: usize, frames: usize) {
         const TAU: f64 = 2.0;

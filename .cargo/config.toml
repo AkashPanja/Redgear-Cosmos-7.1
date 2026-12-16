@@ -1,0 +1,5 @@
+# Link with the linker and Windows import libraries that ship with Rust's
+# x86_64-pc-windows-gnu toolchain, even when another MinGW (e.g. WinLibs GCC)
+# is on PATH. Cosmos has no C code, so no C compiler is needed at all.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-self-contained=yes"]

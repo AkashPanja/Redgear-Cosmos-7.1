@@ -20,10 +20,11 @@ use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use serde::{Deserialize, Serialize};
 
 use crate::buffer::PlanarBuffer;
+use crate::footstep::{FootstepDetector, FootstepParams};
 
 pub const N: usize = 256;
 pub const HOP: usize = 64;
-const BINS: usize = N / 2 + 1;
+pub const BINS: usize = N / 2 + 1;
 /// Sub-windows of the minimum-statistics floor tracker.
 const SUB: usize = 6;
 /// Absolute floor (bin power of white noise at about −100 dBFS): digital silence must not pull
@@ -50,11 +51,14 @@ pub struct StationaryParams {
     pub sensitivity_db: f32,
     /// Gain re-close time after an onset (ms).
     pub release_ms: f32,
+    /// Channel link 0…1: 1 computes one gain per bin from the channel-summed spectrum and
+    /// applies it to every channel, so inter-channel ratios (the game's panning) are kept.
+    pub link: f32,
 }
 
 impl Default for StationaryParams {
     fn default() -> Self {
-        Self { enabled: false, depth_db: 0.0, lo_hz: 300.0, hi_hz: 14_000.0, floor_window_s: 1.5, sensitivity_db: 0.0, release_ms: 90.0 }
+        Self { enabled: false, depth_db: 0.0, lo_hz: 300.0, hi_hz: 14_000.0, floor_window_s: 1.5, sensitivity_db: 0.0, release_ms: 90.0, link: 0.0 }
     }
 }
 
@@ -80,12 +84,14 @@ pub struct StationarySuppressor {
     fs: f32,
     p: StationaryParams,
     ch: Vec<Box<Chan>>,
+    /// per-channel spectra of the current frame
+    specs: Vec<Vec<Complex<f32>>>,
+    footstep: FootstepDetector,
     weights: [f32; 8],
     fft: Arc<dyn RealToComplex<f32>>,
     ifft: Arc<dyn ComplexToReal<f32>>,
     win: [f32; N],
     time: Vec<f32>,
-    spec: Vec<Complex<f32>>,
     scratch_f: Vec<Complex<f32>>,
     scratch_i: Vec<Complex<f32>>,
     pos: usize,
@@ -118,9 +124,10 @@ impl StationarySuppressor {
             fs,
             p,
             ch: (0..channels).map(|_| Chan::new()).collect(),
+            specs: (0..channels).map(|_| vec![Complex::new(0.0, 0.0); BINS]).collect(),
+            footstep: FootstepDetector::new(fs, FootstepParams::default()),
             weights: [1.0; 8],
             time: fft.make_input_vec(),
-            spec: fft.make_output_vec(),
             scratch_f: fft.make_scratch_vec(),
             scratch_i: ifft.make_scratch_vec(),
             fft,
@@ -169,6 +176,20 @@ impl StationarySuppressor {
     }
 
     /// Per-channel depth multiplier (e.g. 0 for LFE).
+    fn bin(&self, f: f32) -> usize {
+        ((f * N as f32 / self.fs).round() as usize).min(BINS - 1)
+    }
+
+    pub fn footstep(&self) -> &FootstepDetector {
+        &self.footstep
+    }
+
+    pub fn set_footstep_params(&mut self, p: FootstepParams) {
+        if p != *self.footstep.params() {
+            self.footstep.set_params(p);
+        }
+    }
+
     pub fn set_weights(&mut self, w: &[f32]) {
         for (d, s) in self.weights.iter_mut().zip(w) {
             *d = s.clamp(0.0, 1.5);
@@ -179,6 +200,7 @@ impl StationarySuppressor {
         for c in self.ch.iter_mut() {
             **c = *Chan::new();
         }
+
         self.pos = 0;
         self.sub_count = 0;
         self.sub_idx = 0;
@@ -192,6 +214,11 @@ impl StationarySuppressor {
         let mut i = 0;
         while i < frames {
             let n = (HOP - self.pos).min(frames - i);
+            if self.footstep.params().enabled {
+                for c in 0..nch {
+                    self.footstep.feed_low(c, &buf.ch(c)[i..i + n]);
+                }
+            }
             for c in 0..nch {
                 let st = &mut self.ch[c];
                 let x = &mut buf.ch_mut(c)[i..i + n];
@@ -207,10 +234,42 @@ impl StationarySuppressor {
         }
     }
 
+    /// Update one floor tracker (`st`) with power `pw` for every bin.
+    fn track(st: &mut Chan, pw: &[f32; BINS], a_fast: f32, a_slow: f32) {
+        for k in 0..BINS {
+            st.p_fast[k] += a_fast * (pw[k] - st.p_fast[k]);
+            st.p_slow[k] += a_slow * (pw[k] - st.p_slow[k]);
+            let ps = st.p_slow[k].max(ABS_MIN);
+            st.cur_min[k] = st.cur_min[k].min(ps);
+            let mut m = st.cur_min[k];
+            for j in 0..SUB {
+                m = m.min(st.sub_min[j][k]);
+            }
+            st.floor[k] = m;
+        }
+    }
+
+    /// Wiener-like ambience gain for one bin (smoothed in `g`).
+    #[inline]
+    fn amb_gain(st: &mut Chan, k: usize, depth: f32, snr_scale: f32, rel: f32) -> f32 {
+        let (a, b) = (k.saturating_sub(1), (k + 1).min(BINS - 1));
+        let pf = (st.p_fast[a] + st.p_fast[k] + st.p_fast[b]) / 3.0;
+        let fl = (st.floor[a] + st.floor[k] + st.floor[b]) / 3.0;
+        let gamma = pf / (fl * FLOOR_BIAS);
+        let xi = (gamma - 1.0).max(0.0) * snr_scale;
+        let g_floor = 10f32.powf(-depth / 20.0);
+        let g_target = (xi / (1.0 + xi)).max(g_floor);
+        let g = &mut st.gain[k];
+        *g = if g_target > *g { g_target } else { g_target + rel * (*g - g_target) };
+        *g
+    }
+
     fn frame(&mut self, nch: usize) {
         let target = if self.p.enabled { self.p.depth_db.clamp(0.0, 12.0) } else { 0.0 };
         self.depth_cur += self.a_depth * (target - self.depth_cur);
         let active = self.depth_cur > 0.01;
+        let link = self.p.link.clamp(0.0, 1.0);
+        let fs_on = self.footstep.params().enabled;
         let scale = 1.0 / (2.0 * N as f32);
         let mut att_sum = 0.0f32;
         let mut att_n = 0usize;
@@ -219,59 +278,80 @@ impl StationarySuppressor {
         if end_sub {
             self.sub_count = 0;
         }
+        // ---- 1. analysis of every channel; linked (summed) power ----
+        let mut chan_rise = [0.0f32; 8];
+        let mut band_pw = [[0.0f32; 3]; 8];
+        let mut snr = [[-60.0f32; BINS]; 8];
+        let ms_scale = 4.0 / (N as f32 * N as f32);
+        let edges = [self.bin(500.0), self.bin(1500.0), self.bin(4000.0), self.bin(8000.0)];
+        let (klo, khi) = (self.bin(self.footstep.params().lo_hz), self.bin(self.footstep.params().hi_hz));
         for c in 0..nch {
             let st = &mut self.ch[c];
             for k in 0..N {
                 self.time[k] = st.inbuf[k] * self.win[k];
             }
-            let _ = self.fft.process_with_scratch(&mut self.time, &mut self.spec, &mut self.scratch_f);
-            // power trackers (always updated so enabling is instant and click-free)
+            let _ = self.fft.process_with_scratch(&mut self.time, &mut self.specs[c], &mut self.scratch_f);
+            let mut pw = [0.0f32; BINS];
             for k in 0..BINS {
-                let pw = self.spec[k].norm_sqr() + 1e-20;
-                st.p_fast[k] += self.a_fast * (pw - st.p_fast[k]);
-                st.p_slow[k] += self.a_slow * (pw - st.p_slow[k]);
-                // minimum statistics: floor = min of the slow average over the last window
-                let ps = st.p_slow[k].max(ABS_MIN);
-                st.cur_min[k] = st.cur_min[k].min(ps);
-                let mut m = st.cur_min[k];
-                for j in 0..SUB {
-                    m = m.min(st.sub_min[j][k]);
-                }
-                st.floor[k] = m;
+                pw[k] = self.specs[c][k].norm_sqr() + 1e-20;
             }
+            Self::track(st, &pw, self.a_fast, self.a_slow);
             if end_sub {
                 st.sub_min[self.sub_idx] = st.cur_min;
                 st.cur_min = [f32::MAX; BINS];
             }
-            let depth = self.depth_cur * self.weights.get(c).copied().unwrap_or(1.0);
-            if active && depth > 0.01 {
-                for k in self.k_lo..=self.k_hi {
-                    // 3-bin power average reduces the variance of the decision
-                    let (a, b) = (k.saturating_sub(1), (k + 1).min(BINS - 1));
-                    let pf = (st.p_fast[a] + st.p_fast[k] + st.p_fast[b]) / 3.0;
-                    let fl = (st.floor[a] + st.floor[k] + st.floor[b]) / 3.0;
-                    // a-priori SNR estimate ξ = γ − 1 (γ: power over the bias-corrected floor),
-                    // Wiener gain ξ/(1+ξ) floored at −depth: near-unity for moderate-SNR
-                    // onsets, full depth only for bins that sit at the floor.
-                    let gamma = pf / (fl * FLOOR_BIAS);
-                    let xi = (gamma - 1.0).max(0.0) * self.snr_scale;
-                    let g_floor = 10f32.powf(-depth / 20.0);
-                    let g_target = (xi / (1.0 + xi)).max(g_floor);
-                    // open instantly, close with the release time constant
-                    let g = &mut st.gain[k];
-                    *g = if g_target > *g { g_target } else { g_target + self.rel * (*g - g_target) };
-                    self.spec[k] *= *g;
-                    att_sum += *g;
-                    att_n += 1;
+            if fs_on && c < 8 {
+                for k in klo..=khi {
+                    chan_rise[c] += (pw[k] - st.floor[k] * FLOOR_BIAS).max(0.0);
                 }
-            } else {
-                for k in self.k_lo..=self.k_hi {
-                    st.gain[k] = 1.0;
+                for b in 0..3 {
+                    band_pw[c][b] = pw[edges[b]..edges[b + 1]].iter().sum::<f32>() * ms_scale;
+                }
+                for k in klo..=khi {
+                    snr[c][k] = 10.0 * (pw[k] / (st.floor[k] * FLOOR_BIAS).max(1e-20)).log10();
                 }
             }
-            self.spec[0].im = 0.0;
-            self.spec[BINS - 1].im = 0.0;
-            let _ = self.ifft.process_with_scratch(&mut self.spec, &mut self.time, &mut self.scratch_i);
+        }
+        // ---- 2. footstep detection (one gain for all of the step's channels) ----
+        if fs_on {
+            self.footstep.analyze(nch, &band_pw, &snr, &chan_rise);
+        } else {
+            self.footstep.analyze_idle();
+        }
+        // ---- 3. ambience gains: per channel, then linked as the per-bin maximum ----
+        // The maximum keeps inter-channel ratios (one gain for all channels) and never lets a
+        // loud stationary bed in one channel push down a cue in another: a bin is only
+        // suppressed while it is stationary in every channel.
+        let mut g_lk = [0.0f32; BINS];
+        for c in 0..nch {
+            let st = &mut self.ch[c];
+            let depth = self.depth_cur * self.weights.get(c).copied().unwrap_or(1.0);
+            for k in self.k_lo..=self.k_hi {
+                st.gain[k] = if active && depth > 0.01 { Self::amb_gain(st, k, depth, self.snr_scale, self.rel) } else { 1.0 };
+                g_lk[k] = g_lk[k].max(st.gain[k]);
+            }
+        }
+        // ---- 4. apply, synthesis ----
+        for c in 0..nch {
+            let st = &mut self.ch[c];
+            let spec = &mut self.specs[c];
+            if active {
+                for k in self.k_lo..=self.k_hi {
+                    let g = link * g_lk[k] + (1.0 - link) * st.gain[k];
+                    spec[k] *= g;
+                    att_sum += g;
+                    att_n += 1;
+                }
+            }
+            if fs_on || self.footstep.active() {
+                let (gs, go, w) = self.footstep.gains(c);
+                for k in 0..BINS {
+                    spec[k] *= go[k] + w * (gs[k] - go[k]);
+                }
+            }
+            spec[0].im = 0.0;
+            spec[BINS - 1].im = 0.0;
+            let _ = self.ifft.process_with_scratch(spec, &mut self.time, &mut self.scratch_i);
             for k in 0..N {
                 st.acc[k] += self.time[k] * self.win[k] * scale;
             }

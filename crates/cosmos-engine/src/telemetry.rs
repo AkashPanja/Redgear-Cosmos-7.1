@@ -40,6 +40,9 @@ pub struct Telemetry {
     pub input_channels: AtomicU32,
     pub sample_rate: AtomicU32,
     pub latency_frames: AtomicU32,
+    /// Jitter cushion (FIFO target) between the game source and the headset, in frames.
+    /// It grows after a dropout and shrinks back slowly while playback stays clean.
+    pub cushion_frames: AtomicU32,
     pub underruns: AtomicU64,
     pub overruns: AtomicU64,
     pub filters_ready: AtomicBool,

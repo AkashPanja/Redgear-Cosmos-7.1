@@ -790,6 +790,7 @@ dependencies = [
  "anyhow",
  "cosmos-engine",
  "cpal",
+ "realfft",
  "rtrb",
 ]
 

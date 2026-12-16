@@ -1,9 +1,10 @@
-//! Fluent (Windows 11) building blocks: cards, settings rows, toggle switches, InfoBars,
-//! navigation items, choice tiles, and the headset illustration.
+//! Building blocks of the Cosmos look: white rounded cards, settings rows, toggle switches,
+//! notices, pill tabs, value pills, choice tiles with a check badge, buttons, window controls
+//! for the custom title bar, and the headset illustration with its callout hotspots.
 
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2};
 
-use crate::theme::{self, icon, p, semibold};
+use crate::theme::{self, bold, icon, p, semibold};
 
 /// A Fluent icon glyph as text (empty text if the icon font is missing).
 pub fn glyph(g: &str, size: f32) -> RichText {
@@ -19,16 +20,13 @@ pub fn icon_label(ui: &mut Ui, g: &str, size: f32, color: Color32) -> Response {
 }
 
 pub fn title(text: &str) -> RichText {
-    RichText::new(text).family(semibold()).size(28.0).color(p().text)
+    RichText::new(text).family(bold()).size(26.0).color(p().text)
 }
 pub fn strong(text: &str) -> RichText {
     RichText::new(text).family(semibold()).size(14.0).color(p().text)
 }
 pub fn caption(text: &str) -> RichText {
     RichText::new(text).size(12.0).color(p().text2)
-}
-pub fn weak(text: &str) -> RichText {
-    RichText::new(text).size(12.0).color(p().text3)
 }
 
 /// Page title with an optional one-line description.
@@ -41,15 +39,20 @@ pub fn page_header(ui: &mut Ui, t: &str, desc: &str) {
     ui.add_space(12.0);
 }
 
-/// Section heading above a group of cards (Windows Settings style).
+/// Section heading above a group of tiles.
 pub fn group_title(ui: &mut Ui, text: &str) {
-    ui.add_space(14.0);
-    ui.label(strong(text));
-    ui.add_space(2.0);
+    ui.add_space(18.0);
+    ui.label(RichText::new(text).family(bold()).size(18.0).color(p().text));
+    ui.add_space(4.0);
 }
 
+/// A white rounded card.
 pub fn card_frame() -> egui::Frame {
-    egui::Frame::new().fill(p().card).stroke(Stroke::new(1.0, p().stroke)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(16))
+    egui::Frame::new()
+        .fill(p().card)
+        .corner_radius(CornerRadius::same(16))
+        .inner_margin(egui::Margin::same(24))
+        .shadow(egui::Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(10) })
 }
 
 /// A full-width card.
@@ -75,7 +78,12 @@ pub fn section<R>(ui: &mut Ui, heading: &str, add: impl FnOnce(&mut Ui) -> R) ->
 
 /// Windows Settings row: icon, title, description, and a control on the right.
 pub fn setting_row(ui: &mut Ui, g: &str, t: &str, desc: &str, control: impl FnOnce(&mut Ui)) {
-    egui::Frame::new().fill(p().card).stroke(Stroke::new(1.0, p().stroke)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
+    egui::Frame::new()
+        .fill(p().card)
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(egui::Margin::symmetric(20, 14))
+        .shadow(egui::Shadow { offset: [0, 1], blur: 3, spread: 0, color: Color32::from_black_alpha(8) })
+        .show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.set_min_height(44.0);
         ui.horizontal(|ui| {
@@ -94,12 +102,12 @@ pub fn setting_row(ui: &mut Ui, g: &str, t: &str, desc: &str, control: impl FnOn
             ui.with_layout(Layout::right_to_left(Align::Center), control);
         });
     });
-    ui.add_space(2.0);
+    ui.add_space(6.0);
 }
 
-/// Windows 11 toggle switch. Returns the response (`changed()` when flipped).
+/// Toggle switch. Returns the response (`changed()` when flipped).
 pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
-    let size = Vec2::new(40.0, 20.0);
+    let size = Vec2::new(42.0, 22.0);
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.clicked() {
         *on = !*on;
@@ -110,16 +118,17 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     let painter = ui.painter();
     let radius = rect.height() / 2.0;
     if *on {
-        let fill = if resp.hovered() { c.accent.gamma_multiply(0.9) } else { c.accent };
+        let fill = if resp.hovered() { c.accent.linear_multiply(0.9) } else { c.accent };
         painter.rect_filled(rect, radius, fill);
     } else {
-        let fill = if resp.hovered() { Color32::from_white_alpha(14) } else { Color32::from_black_alpha(40) };
+        let fill = if resp.hovered() { Color32::from_rgb(0xC6, 0xC6, 0xC6) } else { Color32::from_rgb(0xD4, 0xD4, 0xD4) };
         painter.rect_filled(rect, radius, fill);
-        painter.rect_stroke(rect, radius, Stroke::new(1.0, c.text2), StrokeKind::Inside);
     }
-    let knob_r = if resp.is_pointer_button_down_on() { 7.0 } else if resp.hovered() { 6.0 } else { 5.0 };
+    let knob_r = if resp.is_pointer_button_down_on() { 8.0 } else { 7.5 };
     let x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), t);
-    painter.circle_filled(Pos2::new(x, rect.center().y), knob_r, if *on { c.on_accent } else { c.text2 });
+    let knob = Pos2::new(x, rect.center().y);
+    painter.circle_filled(knob + Vec2::new(0.0, 0.5), knob_r, Color32::from_black_alpha(30));
+    painter.circle_filled(knob, knob_r, Color32::WHITE);
     resp
 }
 
@@ -154,12 +163,12 @@ pub enum Severity {
 pub fn info_bar(ui: &mut Ui, sev: Severity, t: &str, msg: &str, action: impl FnOnce(&mut Ui)) {
     let c = p();
     let (bg, ic, g) = match sev {
-        Severity::Info => (Color32::from_rgb(0x2B, 0x2B, 0x2B), c.accent, icon::INFO),
-        Severity::Success => (Color32::from_rgb(0x39, 0x3D, 0x1B), c.success, icon::COMPLETED),
-        Severity::Caution => (Color32::from_rgb(0x43, 0x35, 0x19), c.caution, icon::WARNING),
-        Severity::Critical => (Color32::from_rgb(0x44, 0x27, 0x26), c.critical, icon::ERROR),
+        Severity::Info => (Color32::from_rgb(0xF6, 0xF6, 0xF6), c.accent, icon::INFO),
+        Severity::Success => (Color32::from_rgb(0xDF, 0xF6, 0xDD), c.success, icon::COMPLETED),
+        Severity::Caution => (Color32::from_rgb(0xFF, 0xF4, 0xCE), c.caution, icon::WARNING),
+        Severity::Critical => (Color32::from_rgb(0xFD, 0xE7, 0xE9), c.critical, icon::ERROR),
     };
-    egui::Frame::new().fill(bg).stroke(Stroke::new(1.0, Color32::from_black_alpha(60))).corner_radius(6).inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
+    egui::Frame::new().fill(bg).corner_radius(12).inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             icon_label(ui, g, 16.0, ic);
@@ -175,64 +184,145 @@ pub fn info_bar(ui: &mut Ui, sev: Severity, t: &str, msg: &str, action: impl FnO
     ui.add_space(6.0);
 }
 
-/// Small rounded status label.
-pub fn pill(ui: &mut Ui, text: &str, color: Color32) {
-    egui::Frame::new().fill(color.gamma_multiply(0.18)).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(10, 3)).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let (r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-            ui.painter().circle_filled(r.center(), 4.0, color);
-            ui.label(RichText::new(text).size(12.0).color(p().text));
-        });
-    });
-}
-
-/// Navigation pane item (Windows 11 NavigationView). Returns true when clicked.
-pub fn nav_item(ui: &mut Ui, g: &str, label: &str, selected: bool) -> bool {
+/// Pill-shaped tab: dark when selected, light grey otherwise. True when clicked.
+pub fn pill_tab(ui: &mut Ui, label: &str, selected: bool) -> bool {
     let c = p();
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
-    let painter = ui.painter();
-    if selected || resp.hovered() {
-        let a = if resp.is_pointer_button_down_on() { 8 } else if selected { 15 } else { 10 };
-        painter.rect_filled(rect, 4.0, Color32::from_white_alpha(a));
-    }
-    if selected {
-        let bar = Rect::from_center_size(Pos2::new(rect.left() + 1.5, rect.center().y), Vec2::new(3.0, 16.0));
-        painter.rect_filled(bar, 1.5, c.accent);
-    }
-    if theme::has_icons() {
-        painter.text(Pos2::new(rect.left() + 26.0, rect.center().y), Align2::CENTER_CENTER, g, FontId::new(16.0, theme::icons()), c.text);
-    }
-    painter.text(Pos2::new(rect.left() + 48.0, rect.center().y), Align2::LEFT_CENTER, label, FontId::proportional(14.0), c.text);
+    let font = FontId::proportional(17.0);
+    let w = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), c.text).size().x + 52.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 46.0), Sense::click());
+    let fill = if selected {
+        c.ink
+    } else if resp.hovered() {
+        c.control_hover
+    } else {
+        c.control
+    };
+    ui.painter().rect_filled(rect, 23.0, fill);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, font, if selected { c.on_ink } else { c.text });
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
-/// Selectable tile (Logi Options+ style feature card). Returns true when clicked.
-pub fn choice_tile(ui: &mut Ui, size: Vec2, g: &str, t: &str, desc: &str, selected: bool) -> bool {
+/// Grey rounded value box shown beside a slider ("50%").
+pub fn value_pill(ui: &mut Ui, text: &str) {
     let c = p();
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(64.0, 36.0), Sense::hover());
+    ui.painter().rect_filled(rect, 8.0, c.control);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::new(15.0, semibold()), c.text);
+}
+
+/// Window-control kinds for the custom title bar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WindowButton {
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+}
+
+/// One title-bar window control (46 px wide, full bar height). True when clicked.
+pub fn window_button(ui: &mut Ui, kind: WindowButton, height: f32) -> bool {
+    let c = p();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(46.0, height), Sense::click());
     let painter = ui.painter();
-    let fill = if resp.hovered() { c.card_hover } else { c.card };
-    painter.rect_filled(rect, 8.0, fill);
-    if selected {
-        painter.rect_stroke(rect.shrink(1.0), 7.0, Stroke::new(2.0, c.accent), StrokeKind::Inside);
-        let badge = Pos2::new(rect.right() - 18.0, rect.top() + 18.0);
-        painter.circle_filled(badge, 9.0, c.accent);
-        if theme::has_icons() {
-            painter.text(badge, Align2::CENTER_CENTER, icon::CHECK, FontId::new(10.0, theme::icons()), c.on_accent);
-        }
-    } else {
-        painter.rect_stroke(rect, 8.0, Stroke::new(1.0, p().stroke), StrokeKind::Inside);
+    let close_hot = kind == WindowButton::Close && resp.hovered();
+    if resp.hovered() {
+        let fill = if close_hot { Color32::from_rgb(0xC4, 0x2B, 0x1C) } else { Color32::from_black_alpha(14) };
+        painter.rect_filled(rect, 0.0, fill);
     }
-    let left = rect.left() + 16.0;
-    let ic_bg = Rect::from_min_size(Pos2::new(left, rect.top() + 16.0), Vec2::splat(36.0));
-    painter.rect_filled(ic_bg, 8.0, if selected { c.accent.gamma_multiply(0.22) } else { Color32::from_white_alpha(10) });
+    let col = if close_hot { Color32::WHITE } else { c.text };
+    let ctr = rect.center();
     if theme::has_icons() {
-        painter.text(ic_bg.center(), Align2::CENTER_CENTER, g, FontId::new(18.0, theme::icons()), if selected { c.accent } else { c.text });
+        let g = match kind {
+            WindowButton::Minimize => "\u{E921}",
+            WindowButton::Maximize => "\u{E922}",
+            WindowButton::Restore => "\u{E923}",
+            WindowButton::Close => "\u{E8BB}",
+        };
+        painter.text(ctr, Align2::CENTER_CENTER, g, FontId::new(10.0, theme::icons()), col);
+    } else {
+        let st = Stroke::new(1.0, col);
+        match kind {
+            WindowButton::Minimize => {
+                painter.line_segment([ctr + Vec2::new(-5.0, 0.0), ctr + Vec2::new(5.0, 0.0)], st);
+            }
+            WindowButton::Maximize | WindowButton::Restore => {
+                painter.rect_stroke(Rect::from_center_size(ctr, Vec2::splat(10.0)), 0.0, st, StrokeKind::Inside);
+            }
+            WindowButton::Close => {
+                painter.line_segment([ctr + Vec2::new(-5.0, -5.0), ctr + Vec2::new(5.0, 5.0)], st);
+                painter.line_segment([ctr + Vec2::new(-5.0, 5.0), ctr + Vec2::new(5.0, -5.0)], st);
+            }
+        }
     }
-    painter.text(Pos2::new(left, ic_bg.bottom() + 14.0), Align2::LEFT_TOP, t, FontId::new(15.0, semibold()), c.text);
-    let galley = painter.layout(desc.to_owned(), FontId::proportional(12.0), c.text2, rect.width() - 32.0);
-    painter.galley(Pos2::new(left, ic_bg.bottom() + 36.0), galley, c.text2);
+    let tip = match kind {
+        WindowButton::Minimize => "Minimise",
+        WindowButton::Maximize => "Maximise",
+        WindowButton::Restore => "Restore down",
+        WindowButton::Close => "Close (Cosmos keeps running in the tray)",
+    };
+    resp.on_hover_text(tip).clicked()
+}
+
+/// Where the callouts attach on [`headset`] drawn into `rect`.
+pub struct HeadsetPoints {
+    pub band: Pos2,
+    pub left_cup: Pos2,
+    pub right_cup: Pos2,
+    pub mic: Pos2,
+}
+
+pub fn headset_points(rect: Rect) -> HeadsetPoints {
+    let s = rect.width().min(rect.height() * 1.05) / 260.0;
+    let cx = rect.center().x;
+    let cy = rect.center().y + 10.0 * s;
+    HeadsetPoints {
+        band: Pos2::new(cx + 40.0 * s, cy - 10.0 * s - 89.0 * s),
+        left_cup: Pos2::new(cx - 128.0 * s, cy + 22.0 * s),
+        right_cup: Pos2::new(cx + 128.0 * s, cy + 22.0 * s),
+        mic: Pos2::new(cx - 54.0 * s, cy + 120.0 * s),
+        // (cups: hotspots on the outer shell so the label clears the cup)
+    }
+}
+
+/// A product callout: a hotspot ring on the device and a label card beside it. The hovered
+/// or `active` one is drawn dark with the title in the accent colour. True when clicked.
+pub fn callout(ui: &mut Ui, id: &str, at: Pos2, label_left: bool, kicker: &str, title: &str, sub: &str, active: bool) -> bool {
+    let c = p();
+    let tf = FontId::new(19.0, semibold());
+    let sf = FontId::proportional(12.5);
+    let kf = FontId::proportional(12.5);
+    let painter = ui.painter();
+    let tw = painter.layout_no_wrap(title.to_owned(), tf.clone(), c.text).size().x;
+    let sw = painter.layout_no_wrap(sub.to_owned(), sf.clone(), c.text).size().x;
+    let kw = painter.layout_no_wrap(kicker.to_owned(), kf.clone(), c.text).size().x;
+    let w = tw.max(sw).max(kw) + 52.0;
+    let h = if kicker.is_empty() { 60.0 } else { 78.0 };
+    let gap = 26.0;
+    let card = if label_left {
+        Rect::from_min_size(Pos2::new(at.x - gap - w, at.y - h / 2.0), Vec2::new(w, h))
+    } else {
+        Rect::from_min_size(Pos2::new(at.x + gap, at.y - h / 2.0), Vec2::new(w, h))
+    };
+    let resp = ui.interact(card.union(Rect::from_center_size(at, Vec2::splat(36.0))), ui.scope_id().with(id), Sense::click());
+    let hot = active || resp.hovered();
+    let painter = ui.painter();
+    // card
+    painter.rect_filled(card.translate(Vec2::new(0.0, 2.0)), 10.0, Color32::from_black_alpha(14));
+    painter.rect_filled(card, 10.0, if hot { c.ink } else { c.card });
+    let x = card.left() + 18.0;
+    let mut y = card.top() + 12.0;
+    if !kicker.is_empty() {
+        painter.text(Pos2::new(x, y), Align2::LEFT_TOP, kicker, kf, if hot { Color32::from_gray(0xC8) } else { c.text });
+        y += 18.0;
+    }
+    painter.text(Pos2::new(x, y), Align2::LEFT_TOP, title, tf, if hot { c.accent } else { c.text });
+    painter.text(Pos2::new(x, y + 26.0), Align2::LEFT_TOP, sub, sf, if hot { c.on_ink } else { c.text });
+    painter.text(Pos2::new(card.right() - 16.0, card.center().y), Align2::CENTER_CENTER, "›", FontId::proportional(18.0), if hot { c.on_ink } else { c.text3 });
+    // hotspot
+    painter.circle_filled(at, 18.0, Color32::from_black_alpha(30));
+    painter.circle_filled(at, 16.5, if hot { c.accent } else { c.ink });
+    painter.circle_filled(at, 13.5, Color32::WHITE);
+    painter.circle_filled(at, 9.0, if hot { c.accent } else { Color32::WHITE });
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
@@ -243,7 +333,7 @@ pub fn level_bar(ui: &mut Ui, label: &str, db: f32, min_db: f32, width: f32) {
         ui.add_sized([34.0, 16.0], egui::Label::new(RichText::new(label).size(12.0).color(c.text2)));
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 6.0), Sense::hover());
         let painter = ui.painter();
-        painter.rect_filled(rect, 3.0, Color32::from_white_alpha(18));
+        painter.rect_filled(rect, 3.0, Color32::from_black_alpha(16));
         let t = ((db - min_db) / -min_db).clamp(0.0, 1.0);
         if t > 0.0 {
             let mut r = rect;

@@ -40,7 +40,7 @@ const NAV: [(Tab, &str, &str); 6] = [
 ];
 
 /// Current settings layout; older files are migrated in [`AppSettings::migrate`].
-const SETTINGS_VERSION: u32 = 6;
+const SETTINGS_VERSION: u32 = 7;
 
 fn kind_of(side: SourceSide) -> SourceKind {
     match side {
@@ -91,7 +91,7 @@ pub struct AppSettings {
 
 impl Default for AppSettings {
     fn default() -> Self {
-        Self { source_kind: SourceKind::Capture, source_id: String::new(), output_id: String::new(), source_name: String::new(), output_name: String::new(), backup_dir: String::new(), sample_rate: 48_000, buffer_frames: None, block: 128, fifo_ms: 10.0, autostart: true, start_with_windows: true, close_to_tray: true, headset_label: "RedGear Cosmo 7.1".into(), follow_windows_volume: true, settings_version: SETTINGS_VERSION }
+        Self { source_kind: SourceKind::Capture, source_id: String::new(), output_id: String::new(), source_name: String::new(), output_name: String::new(), backup_dir: String::new(), sample_rate: 48_000, buffer_frames: None, block: 128, fifo_ms: 20.0, autostart: true, start_with_windows: true, close_to_tray: true, headset_label: "RedGear Cosmo 7.1".into(), follow_windows_volume: true, settings_version: SETTINGS_VERSION }
     }
 }
 
@@ -109,6 +109,10 @@ impl AppSettings {
         if self.settings_version < 4 {
             // v3 builds mis-read old files as already migrated and kept the old "autostart: off"
             self.autostart = true;
+        }
+        if self.settings_version < 7 && self.fifo_ms <= 10.0 {
+            // a 10 ms cushion equals one capture packet: a single late packet clicked
+            self.fifo_ms = 20.0;
         }
         if self.headset_label.trim().is_empty() {
             self.headset_label = "RedGear Cosmo 7.1".into();
@@ -190,13 +194,17 @@ pub struct CosmosApp {
     last_volume_poll: Instant,
     /// Windows volume currently applied (None when not following).
     pub windows_volume: Option<crate::winvol::EndpointVolume>,
+    /// When each input channel last carried sound (to tell stereo content from real 7.1).
+    pub chan_seen: [Option<Instant>; 8],
+    /// Since when only the front pair has carried sound.
+    pub stereo_since: Option<Instant>,
 }
 
 impl CosmosApp {
     pub fn new(cc: &eframe::CreationContext<'_>, background: bool, instance: Option<Arc<system::Instance>>) -> Self {
-        crate::theme::apply(&cc.egui_ctx, system::accent_color());
-        // dark title bar to match the app, whatever the Windows app mode is
-        cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
+        crate::theme::apply(&cc.egui_ctx, None); // the logo red, not the Windows accent
+        // light system surfaces (taskbar thumbnail, snap preview) to match the app
+        cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Light));
 
         let (settings, saved_version) = load_settings();
         let mut profile = Profile::load(&current_profile_path()).unwrap_or_else(|_| Profile::preset(GamingPreset::CompetitiveFps));
@@ -254,6 +262,8 @@ impl CosmosApp {
             volume: crate::winvol::VolumeReader::new(),
             last_volume_poll: Instant::now(),
             windows_volume: None,
+            chan_seen: [None; 8],
+            stereo_since: None,
         };
         app.sync_start_with_windows();
         app.refresh_devices();
@@ -577,42 +587,126 @@ impl CosmosApp {
     }
 }
 
+const TITLE_H: f32 = 40.0;
+/// Left/right margin of the header and the page content.
+const SIDE: f32 = 48.0;
+
 impl CosmosApp {
-    fn nav(&mut self, ui: &mut egui::Ui) {
+    /// Custom title bar: small logo and name (drag to move, double-click to maximise) and the
+    /// window controls.
+    fn title_bar(&mut self, ui: &mut egui::Ui, maximized: bool) {
         let c = p();
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            let (r, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
+        let rect = ui.max_rect();
+        let bar = ui.interact(rect, ui.scope_id().with("titlebar"), egui::Sense::click_and_drag());
+        if bar.double_clicked() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        } else if bar.drag_started_by(egui::PointerButton::Primary) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        ui.horizontal_centered(|ui| {
+            ui.add_space(16.0);
+            let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
             if let Some(t) = &self.logo {
                 egui::Image::new(t).paint_at(ui, r);
             }
             ui.add_space(4.0);
-            ui.label(egui::RichText::new("Cosmos 7.1").family(crate::theme::semibold()).size(15.0).color(c.text));
-        });
-        ui.add_space(18.0);
-        for (t, g, label) in NAV {
-            if kit::nav_item(ui, g, label, self.tab == t) {
-                self.tab = t;
-            }
-            ui.add_space(2.0);
-        }
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.add_space(12.0);
-            ui.label(kit::weak("  Not affiliated with RedGear or C-Media"));
-            ui.add_space(2.0);
-            let (txt, col) = if self.is_running() {
-                (if self.profile.bypass { "Bypassed (A/B)" } else { "Spatial sound on" }, if self.profile.bypass { c.caution } else { c.success })
-            } else if self.settings.autostart && !self.user_stopped {
-                ("Waiting for devices", c.caution)
-            } else {
-                ("Spatial sound off", c.text3)
-            };
-            ui.horizontal(|ui| {
-                ui.add_space(6.0);
-                kit::pill(ui, txt, col);
+            ui.label(egui::RichText::new("Cosmos 7.1").size(12.5).color(c.text2));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let ctx = ui.ctx().clone();
+                if kit::window_button(ui, kit::WindowButton::Close, TITLE_H) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                let mk = if maximized { kit::WindowButton::Restore } else { kit::WindowButton::Maximize };
+                if kit::window_button(ui, mk, TITLE_H) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                }
+                if kit::window_button(ui, kit::WindowButton::Minimize, TITLE_H) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                }
             });
         });
+    }
+
+    /// Short state text and colour for the header.
+    pub fn state_text(&self) -> (&'static str, egui::Color32) {
+        let c = p();
+        if self.is_running() {
+            if self.profile.bypass {
+                ("Bypassed", c.caution)
+            } else if self.is_building() {
+                ("Preparing", c.caution)
+            } else {
+                ("Active", c.success)
+            }
+        } else if self.settings.autostart && !self.user_stopped {
+            ("Waiting for devices", c.caution)
+        } else {
+            ("Off", c.text3)
+        }
+    }
+
+    /// Header: the device name, its live state at the right, and the page tabs as pills.
+    fn header(&mut self, ui: &mut egui::Ui) {
+        let c = p();
+        ui.add_space(14.0);
+        ui.horizontal(|ui| {
+            ui.add_space(SIDE);
+            ui.label(egui::RichText::new(&self.settings.headset_label).family(crate::theme::bold()).size(34.0).color(c.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(SIDE);
+                if let Some(v) = self.windows_volume {
+                    let txt = if v.muted { "Muted".to_string() } else { format!("{:.0} dB", v.db.max(-99.0)) };
+                    ui.label(egui::RichText::new(txt).size(15.0).color(c.text2));
+                    kit::icon_label(ui, crate::theme::icon::VOLUME, 15.0, c.text2);
+                    ui.add_space(18.0);
+                }
+                let (txt, col) = self.state_text();
+                ui.label(egui::RichText::new(txt).family(crate::theme::semibold()).size(17.0).color(col));
+                let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.painter().circle_filled(r.center(), 5.5, col);
+            });
+        });
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.add_space(SIDE - 2.0);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (t, _g, label) in NAV {
+                if kit::pill_tab(ui, label, self.tab == t) {
+                    self.tab = t;
+                }
+            }
+        });
+    }
+
+    /// Resizing from the window edges (the window has no system frame).
+    fn edge_resize(ctx: &egui::Context) {
+        use egui::ResizeDirection as D;
+        let rect = ctx.content_rect();
+        let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else { return };
+        const M: f32 = 6.0;
+        let (l, r, t, b) = (pos.x - rect.left() < M, rect.right() - pos.x < M, pos.y - rect.top() < M, rect.bottom() - pos.y < M);
+        let dir = match (l, r, t, b) {
+            (true, _, true, _) => D::NorthWest,
+            (_, true, true, _) => D::NorthEast,
+            (true, _, _, true) => D::SouthWest,
+            (_, true, _, true) => D::SouthEast,
+            (true, ..) => D::West,
+            (_, true, ..) => D::East,
+            (_, _, true, _) => D::North,
+            (_, _, _, true) => D::South,
+            _ => return,
+        };
+        let icon = match dir {
+            D::West | D::East => egui::CursorIcon::ResizeHorizontal,
+            D::North | D::South => egui::CursorIcon::ResizeVertical,
+            D::NorthWest | D::SouthEast => egui::CursorIcon::ResizeNwSe,
+            _ => egui::CursorIcon::ResizeNeSw,
+        };
+        ctx.set_cursor_icon(icon);
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
+        }
     }
 }
 
@@ -623,26 +717,30 @@ impl eframe::App for CosmosApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let c = p();
-        egui::Panel::left("nav")
-            .exact_size(248.0)
+        let ctx = ui.ctx().clone();
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        egui::Panel::top("titlebar")
+            .exact_size(TITLE_H)
             .resizable(false)
             .show_separator_line(false)
-            .frame(egui::Frame::new().fill(c.bg).inner_margin(egui::Margin { left: 6, right: 6, top: 4, bottom: 4 }))
-            .show(ui, |ui| self.nav(ui));
-        egui::CentralPanel::no_frame().show(ui, |ui| {
-            // content layer (Windows 11 apps draw content on a slightly lighter, rounded layer)
-            let rect = ui.max_rect();
-            ui.painter().rect_filled(rect, egui::CornerRadius { nw: 8, ne: 0, sw: 0, se: 0 }, egui::Color32::from_rgb(0x27, 0x27, 0x27));
-            ui.painter().rect_stroke(rect, egui::CornerRadius { nw: 8, ne: 0, sw: 0, se: 0 }, egui::Stroke::new(1.0, c.stroke), egui::StrokeKind::Inside);
+            .frame(egui::Frame::new().fill(c.bg))
+            .show(ui, |ui| self.title_bar(ui, maximized));
+        egui::Panel::top("header")
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(c.bg).inner_margin(egui::Margin { left: 0, right: 0, top: 0, bottom: 8 }))
+            .show(ui, |ui| self.header(ui));
+        egui::CentralPanel::no_frame().frame(egui::Frame::new().fill(c.bg)).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-                let max_w = 1080.0f32;
                 let w = ui.available_width();
-                let side = ((w - max_w) / 2.0).max(0.0) + 32.0;
-                ui.add_space(24.0);
+                // the Home page spreads across the window; other pages keep a readable width
+                let max_w = if self.tab == Tab::Home { 1500.0f32 } else { 1040.0 };
+                let side = ((w - max_w) / 2.0).max(0.0) + SIDE;
+                ui.add_space(16.0);
                 ui.horizontal_top(|ui| {
                     ui.add_space(side);
                     ui.vertical(|ui| {
-                    ui.set_width((w - 2.0 * side).max(560.0));
+                    ui.set_width((w - 2.0 * side).max(520.0));
                     if let Some(e) = self.error.clone() {
                         let mut dismiss = false;
                         kit::info_bar(ui, kit::Severity::Critical, "Something went wrong", &e, |ui| {
@@ -667,6 +765,12 @@ impl eframe::App for CosmosApp {
                 });
             });
         });
+        if !maximized {
+            // thin outline around the frameless window, and resizing from its edges
+            let r = ctx.content_rect();
+            ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("window-edge"))).rect_stroke(r, 0.0, egui::Stroke::new(1.0, egui::Color32::from_rgb(0xC8, 0xC8, 0xC8)), egui::StrokeKind::Inside);
+            Self::edge_resize(&ctx);
+        }
     }
 
     fn on_exit(&mut self) {

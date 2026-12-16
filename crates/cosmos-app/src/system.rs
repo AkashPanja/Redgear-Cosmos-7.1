@@ -1,7 +1,6 @@
 //! Windows integration: start with Windows (HKCU Run key), one running instance, the
 //! system accent colour. Everything here is per-user and needs no admin rights.
 
-use eframe::egui::Color32;
 
 /// Command-line flag used by the log-on entry: start hidden in the tray.
 pub const BACKGROUND_FLAG: &str = "--background";
@@ -50,15 +49,6 @@ mod imp {
                 Err(e) => Err(e.to_string()),
             }
         }
-    }
-
-    /// Windows accent colour in the shade Windows 11 uses on dark backgrounds
-    /// (AccentPalette entry "Light 2"), if available.
-    pub fn accent_color() -> Option<Color32> {
-        let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent").ok()?;
-        let v = key.get_raw_value("AccentPalette").ok()?;
-        let b = v.bytes;
-        (b.len() >= 8).then(|| Color32::from_rgb(b[4], b[5], b[6]))
     }
 
     /// Owns the single-instance mutex for the life of the process.
@@ -139,9 +129,6 @@ mod imp {
     }
     pub fn set_start_with_windows(_on: bool) -> Result<(), String> {
         Err("only available on Windows".into())
-    }
-    pub fn accent_color() -> Option<Color32> {
-        None
     }
     pub struct Instance;
     pub fn claim() -> Option<Instance> {

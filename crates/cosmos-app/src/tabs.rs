@@ -353,7 +353,7 @@ pub fn eq(app: &mut CosmosApp, ui: &mut egui::Ui) {
             pui.line(Line::new("Response", PlotPoints::new(curve)).color(accent()).width(2.5));
             for (i, p) in &handles {
                 let sel = selected == Some(*i);
-                pui.points(Points::new(format!("band {}", i + 1), PlotPoints::new(vec![*p])).radius(if sel { 8.0 } else { 6.0 }).color(if sel { Color32::WHITE } else { Color32::from_rgb(240, 200, 80) }).filled(true));
+                pui.points(Points::new(format!("band {}", i + 1), PlotPoints::new(vec![*p])).radius(if sel { 8.0 } else { 6.0 }).color(if sel { crate::theme::p().ink } else { crate::theme::p().accent }).filled(true));
             }
         });
     let tr = resp.transform;

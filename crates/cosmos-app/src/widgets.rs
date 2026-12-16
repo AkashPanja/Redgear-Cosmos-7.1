@@ -12,7 +12,7 @@ fn level_color(db: f32) -> Color32 {
     if db > -3.0 {
         Color32::from_rgb(230, 70, 60)
     } else if db > -12.0 {
-        Color32::from_rgb(230, 190, 60)
+        Color32::from_rgb(0xD9, 0x8E, 0x04)
     } else {
         Color32::from_rgb(70, 190, 110)
     }

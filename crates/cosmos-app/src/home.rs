@@ -6,9 +6,9 @@ use eframe::egui::{self, Align, Layout, RichText, Vec2};
 
 use cosmos_engine::gaming::GamingPreset;
 
-use crate::app::{CosmosApp, SourceKind};
+use crate::app::{CosmosApp, SourceKind, Tab};
 use crate::kit::{self, Severity};
-use crate::theme::{icon, p, semibold};
+use crate::theme::{bold, icon, p, semibold};
 use crate::widgets::SPEAKER_NAMES;
 
 const MODES: [(GamingPreset, &str, &str, &str); 4] = [
@@ -23,89 +23,10 @@ pub fn ui(app: &mut CosmosApp, ui: &mut egui::Ui) {
     let running = app.is_running();
     let waiting = !running && app.settings.autostart;
 
-    // ── hero ──────────────────────────────────────────────────────────
-    kit::card_frame().inner_margin(egui::Margin::same(0)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let h = 300.0;
-        ui.horizontal(|ui| {
-            ui.set_height(h);
-            let art_w = (ui.available_width() * 0.46).clamp(280.0, 460.0);
-            let (art, _) = ui.allocate_exact_size(Vec2::new(art_w, h), egui::Sense::hover());
-            let painter = ui.painter_at(art);
-            // subtle radial backdrop
-            for k in 0..10 {
-                let rr = 150.0 - k as f32 * 12.0;
-                let col = if running { c.accent.gamma_multiply(0.012 * k as f32) } else { egui::Color32::from_white_alpha((k * 2) as u8) };
-                painter.circle_filled(art.center(), rr, col);
-            }
-            let glow = ui.ctx().animate_bool_with_time(ui.scope_id().with("hero_glow"), running && !app.profile.bypass, 0.4);
-            let t = app.started.elapsed().as_secs_f32();
-            kit::headset(&painter, art.shrink(28.0), glow, t);
-            if glow > 0.0 && app.visible {
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
-            }
-
-            ui.vertical(|ui| {
-                ui.add_space(34.0);
-                ui.label(RichText::new("HEADSET").size(11.0).color(c.text3).family(semibold()));
-                ui.label(RichText::new(&app.settings.headset_label).family(semibold()).size(26.0).color(c.text));
-                let out = app.device_name(&app.settings.output_id);
-                ui.label(RichText::new(format!("{out} · 7.1 virtual surround")).color(c.text2));
-                ui.add_space(10.0);
-                let (txt, col) = if running {
-                    if app.profile.bypass {
-                        ("Bypassed: plain stereo (A/B)", c.caution)
-                    } else if app.is_building() {
-                        ("Preparing 3D filters…", c.caution)
-                    } else {
-                        ("Active", c.success)
-                    }
-                } else if waiting && !app.cable.is_ready() {
-                    ("Waiting for the virtual cable", c.caution)
-                } else if waiting {
-                    ("Starting…", c.caution)
-                } else {
-                    ("Off", c.text3)
-                };
-                kit::pill(ui, txt, col);
-                ui.add_space(18.0);
-
-                // the main switch
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Spatial sound").family(semibold()).size(18.0).color(c.text));
-                    ui.add_space(12.0);
-                    let mut on = running;
-                    let r = kit::toggle(ui, &mut on);
-                    if r.changed() {
-                        app.set_sound(on);
-                    }
-                    ui.label(RichText::new(if running { "On" } else { "Off" }).color(c.text2));
-                });
-                ui.label(kit::caption("Turns game audio from the virtual 7.1 cable into 3D sound for your headset."));
-                ui.add_space(14.0);
-                if let Some(tl) = app.telemetry() {
-                    let lat = tl.latency_frames.load(Ordering::Relaxed) as f32 / tl.sample_rate.load(Ordering::Relaxed).max(1) as f32 * 1000.0;
-                    let drops = tl.underruns.load(Ordering::Relaxed) + tl.overruns.load(Ordering::Relaxed);
-                    ui.horizontal(|ui| {
-                        stat(ui, "Latency", &format!("{lat:.0} ms"));
-                        stat(ui, "DSP load", &format!("{:.0} %", tl.cpu_load.load() * 100.0));
-                        stat(ui, "Dropouts", &drops.to_string());
-                        let ch = tl.input_channels.load(Ordering::Relaxed);
-                        stat(ui, "Game audio", &if ch == 0 { "silent".to_string() } else { format!("{ch} ch") });
-                        if let Some(v) = app.windows_volume {
-                            let txt = if v.muted { "Muted".to_string() } else if v.db <= -95.0 { "0".to_string() } else { format!("{:.0} dB", v.db) };
-                            stat(ui, "Windows volume", &txt);
-                        }
-                    });
-                } else {
-                    ui.label(kit::weak("Live stats appear when spatial sound is on."));
-                }
-            });
-        });
-    });
-    ui.add_space(8.0);
-
     // ── what needs attention ──────────────────────────────────────────
+    if running && content_kind(app).stereo_only {
+        kit::info_bar(ui, Severity::Caution, "The game is sending stereo, not 7.1.", "Only front-left and front-right carry sound, so nothing can be placed behind you. In the game's audio settings choose 7.1 / surround speakers (not stereo or headphones), turn its own HRTF or 3D headphone mode off, and restart the game.", |_| {});
+    }
     if !app.cable.is_ready() {
         kit::info_bar(ui, Severity::Caution, "Virtual 7.1 cable not ready.", &app.cable.explain(), |ui| {
             if ui.button("Check again").clicked() {
@@ -117,51 +38,55 @@ pub fn ui(app: &mut CosmosApp, ui: &mut egui::Ui) {
         kit::info_bar(ui, Severity::Caution, "Headset not connected.", "Plug in the headset. Cosmos picks it up automatically.", |_| {});
     }
 
-    // ── sound mode ────────────────────────────────────────────────────
-    kit::group_title(ui, "Sound mode");
-    let avail = ui.available_width();
-    let cols = if avail > 900.0 { 4 } else { 2 };
-    let gap = 8.0;
-    let tile_w = (avail - gap * (cols as f32 - 1.0)) / cols as f32;
-    let mut picked = None;
-    for row in MODES.chunks(cols) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for (preset, g, name, desc) in row {
-                if kit::choice_tile(ui, Vec2::new(tile_w, 132.0), g, name, desc, app.profile.gaming.preset == *preset) {
-                    picked = Some(*preset);
-                }
-            }
-        });
-        ui.add_space(gap - 8.0);
-    }
-    if let Some(pr) = picked {
-        app.apply_preset(pr);
-    }
-
-    // ── quick adjustments ─────────────────────────────────────────────
-    kit::group_title(ui, "Quick adjustments");
-    let g = &mut app.profile.gaming;
-    let enabled = g.enabled;
-    kit::setting_row(ui, icon::FOOTSTEP, "Footstep clarity", "Lifts quiet, sudden sounds and pushes back steady noise such as rain, wind and engines.", |ui| {
-        ui.add_enabled(enabled, egui::Slider::new(&mut g.footstep_amount, 0.0..=1.0).show_value(false));
-    });
-    kit::setting_row(ui, icon::SHIELD, "Loud-event control", "Tames explosions and gunfire so they mask less. Raise your volume a little to compensate.", |ui| {
-        ui.add_enabled(enabled, egui::Slider::new(&mut g.dynamics_amount, 0.0..=1.0).show_value(false));
-    });
-    let sp = &mut app.profile.spatial;
-    kit::setting_row(ui, icon::COMPARE, "Front / back separation", "Exaggerates the ear cues that tell front from back. 1.2–1.5 works for most people.", |ui| {
-        ui.add(egui::Slider::new(&mut sp.spectral_enhance, 0.6..=1.8).fixed_decimals(2));
-    });
-    kit::setting_row(ui, icon::SOUND, "Room", "A little room puts sound outside your head; less room is sharper.", |ui| {
-        ui.add(egui::Slider::new(&mut sp.room_amount, 0.0..=1.0).show_value(false));
-    });
-    let mut bypass = app.profile.bypass;
-    kit::setting_row(ui, icon::COMPARE, "A/B compare", "Plain stereo with no processing, to hear the difference.", |ui| {
-        if kit::toggle_labeled(ui, &mut bypass).changed() {
-            app.profile.bypass = bypass;
+    // ── settings card (left) and the headset with callouts (right) ───
+    let total = ui.available_width();
+    let card_w = 420.0f32.min(total * 0.42);
+    let gap = 24.0;
+    let mut go_to = None;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        let card = ui
+            .allocate_ui_with_layout(Vec2::new(card_w, 10.0), Layout::top_down(Align::Min), |ui| {
+                kit::card_frame().show(ui, |ui| {
+                    ui.set_width(card_w - 48.0);
+                    sound_card(app, ui, running, waiting);
+                });
+            })
+            .response
+            .rect;
+        let hero_w = (ui.available_width()).max(320.0);
+        let (hero, _) = ui.allocate_exact_size(Vec2::new(hero_w, card.height().clamp(520.0, 600.0)), egui::Sense::hover());
+        if let Some(t) = hero_callouts(app, ui, hero, running) {
+            go_to = Some(t);
         }
     });
+    if let Some(t) = go_to {
+        app.tab = t;
+    }
+
+    // ── live numbers ──────────────────────────────────────────────────
+    let content = content_kind(app);
+    if let Some(tl) = app.telemetry() {
+        let lat = (tl.latency_frames.load(Ordering::Relaxed) + tl.cushion_frames.load(Ordering::Relaxed)) as f32 / tl.sample_rate.load(Ordering::Relaxed).max(1) as f32 * 1000.0;
+        let drops = tl.underruns.load(Ordering::Relaxed) + tl.overruns.load(Ordering::Relaxed);
+        let stats = [
+            ("LATENCY", format!("{lat:.0} ms")),
+            ("DSP LOAD", format!("{:.0} %", tl.cpu_load.load() * 100.0)),
+            ("DROPOUTS", drops.to_string()),
+            ("GAME AUDIO", content.short.to_string()),
+            ("FOOTSTEPS", tl.footsteps.load(Ordering::Relaxed).to_string()),
+        ];
+        ui.add_space(18.0);
+        let avail = ui.available_width();
+        let n = stats.len() as f32;
+        let sw = (avail - 12.0 * (n - 1.0)) / n;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            for (l, v) in &stats {
+                stat(ui, l, v, sw);
+            }
+        });
+    }
 
     // ── live ──────────────────────────────────────────────────────────
     if let Some(t) = app.telemetry() {
@@ -171,7 +96,7 @@ pub fn ui(app: &mut CosmosApp, ui: &mut egui::Ui) {
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(w * 0.5 - 8.0);
-                    ui.label(kit::caption(&format!("Game audio in ({} ch)", t.input_channels.load(Ordering::Relaxed))));
+                    ui.label(kit::caption(&format!("Game audio in ({} ch stream · {})", t.input_channels.load(Ordering::Relaxed), content.long)));
                     for ch in 0..8 {
                         kit::level_bar(ui, SPEAKER_NAMES[ch], t.in_peak_db[ch].load(), -60.0, w * 0.5 - 70.0);
                     }
@@ -246,9 +171,203 @@ pub fn ui(app: &mut CosmosApp, ui: &mut egui::Ui) {
     });
 }
 
-fn stat(ui: &mut egui::Ui, label: &str, value: &str) {
+struct Content {
+    short: &'static str,
+    long: &'static str,
+    stereo_only: bool,
+}
+
+/// What the game is actually sending, from which channels carried sound in the last 4 s.
+fn content_kind(app: &mut CosmosApp) -> Content {
+    let now = std::time::Instant::now();
+    if let Some(t) = app.telemetry() {
+        let peaks: Vec<f32> = (0..8).map(|c| t.in_peak_db[c].load()).collect();
+        for (c, db) in peaks.into_iter().enumerate() {
+            if db > -70.0 {
+                app.chan_seen[c] = Some(now);
+            }
+        }
+    }
+    let live = |c: usize| app.chan_seen[c].is_some_and(|t| now.duration_since(t).as_secs_f32() < 4.0);
+    let front = live(0) || live(1);
+    // FC 2, LFE 3, BL 4, BR 5, SL 6, SR 7
+    let surround = (4..8).any(live);
+    let centre = live(2) || live(3);
+    if !front || surround || centre {
+        app.stereo_since = None;
+    }
+    if surround {
+        Content { short: "7.1 surround", long: "surround content", stereo_only: false }
+    } else if front && centre {
+        Content { short: "3.1 / front", long: "front channels only", stereo_only: false }
+    } else if front {
+        // one quiet moment in a 7.1 game is not enough: wait until sound has played a while
+        let since = app.stereo_since.get_or_insert(now).elapsed().as_secs_f32();
+        Content { short: "Stereo only", long: "stereo content", stereo_only: since > 8.0 }
+    } else {
+        Content { short: "silent", long: "silent", stereo_only: false }
+    }
+}
+
+/// The left card: the main switch, the sound mode and the everyday adjustments.
+fn sound_card(app: &mut CosmosApp, ui: &mut egui::Ui, running: bool, waiting: bool) {
     let c = p();
-    egui::Frame::new().fill(egui::Color32::from_white_alpha(8)).corner_radius(6).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Spatial sound").family(bold()).size(22.0).color(c.text));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let mut on = running;
+            if kit::toggle(ui, &mut on).changed() {
+                app.set_sound(on);
+            }
+        });
+    });
+    let hint = if running {
+        if app.is_building() { "Preparing 3D filters…" } else { "Game audio from the 7.1 cable is rendered in 3D." }
+    } else if waiting && !app.cable.is_ready() {
+        "Waiting for the virtual 7.1 cable."
+    } else if waiting {
+        "Starting…"
+    } else {
+        "Off: the headset plays nothing from the cable."
+    };
+    ui.label(RichText::new(hint).size(13.0).color(c.text2));
+    divider(ui);
+
+    ui.label(RichText::new("Sound mode").family(semibold()).size(16.0).color(c.text));
+    ui.add_space(4.0);
+    let mut picked = None;
+    for (i, (preset, g, name, desc)) in MODES.iter().enumerate() {
+        if mode_row(ui, i + 1, g, name, desc, app.profile.gaming.preset == *preset) {
+            picked = Some(*preset);
+        }
+    }
+    if let Some(pr) = picked {
+        app.apply_preset(pr);
+    }
+    divider(ui);
+
+    let g = &mut app.profile.gaming;
+    let enabled = g.enabled;
+    slider_row(ui, "Footstep clarity", &mut g.footstep_amount, 0.0..=1.0, enabled, |v| format!("{:.0}%", v * 100.0));
+    slider_row(ui, "Loud-event control", &mut g.dynamics_amount, 0.0..=1.0, enabled, |v| format!("{:.0}%", v * 100.0));
+    let sp = &mut app.profile.spatial;
+    slider_row(ui, "Front / back separation", &mut sp.spectral_enhance, 0.6..=1.8, true, |v| format!("{v:.2}"));
+    slider_row(ui, "Room", &mut sp.room_amount, 0.0..=1.0, true, |v| format!("{:.0}%", v * 100.0));
+    divider(ui);
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.label(RichText::new("A/B compare").family(semibold()).size(16.0).color(c.text));
+            ui.label(RichText::new("Plain stereo, to hear the difference").size(12.5).color(c.text2));
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let mut bypass = app.profile.bypass;
+            if kit::toggle(ui, &mut bypass).changed() {
+                app.profile.bypass = bypass;
+            }
+        });
+    });
+}
+
+fn divider(ui: &mut egui::Ui) {
+    ui.add_space(10.0);
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(Vec2::new(w, 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(r, 0.0, p().stroke);
+    ui.add_space(10.0);
+}
+
+/// Label above a slider with its value in a grey pill.
+fn slider_row(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, enabled: bool, fmt: impl Fn(f32) -> String) {
+    let c = p();
+    ui.label(RichText::new(label).family(semibold()).size(15.0).color(if enabled { c.text } else { c.text3 }));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().slider_width = (ui.available_width() - 84.0).max(120.0);
+        ui.add_enabled(enabled, egui::Slider::new(v, range).show_value(false));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| kit::value_pill(ui, &fmt(*v)));
+    });
+    ui.add_space(4.0);
+}
+
+/// Numbered sound-mode row: a square badge (dark when selected), name and description.
+fn mode_row(ui: &mut egui::Ui, n: usize, g: &str, name: &str, desc: &str, selected: bool) -> bool {
+    let c = p();
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 58.0), egui::Sense::click());
+    let painter = ui.painter();
+    if resp.hovered() && !selected {
+        painter.rect_filled(rect.expand2(Vec2::new(8.0, 0.0)), 10.0, c.bg);
+    }
+    let badge = egui::Rect::from_center_size(egui::pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(36.0));
+    if selected {
+        painter.rect_filled(badge, 7.0, c.ink);
+    } else {
+        painter.rect_stroke(badge, 7.0, egui::Stroke::new(1.5, c.text), egui::StrokeKind::Inside);
+    }
+    let fg = if selected { c.on_ink } else { c.text };
+    if crate::theme::has_icons() {
+        painter.text(badge.center(), egui::Align2::CENTER_CENTER, g, egui::FontId::new(17.0, crate::theme::icons()), fg);
+    } else {
+        painter.text(badge.center(), egui::Align2::CENTER_CENTER, n.to_string(), egui::FontId::new(16.0, semibold()), fg);
+    }
+    let x = badge.right() + 14.0;
+    painter.text(egui::pos2(x, rect.center().y - 2.0), egui::Align2::LEFT_BOTTOM, name, egui::FontId::new(15.5, semibold()), c.text);
+    let mut job = egui::text::LayoutJob::simple(desc.to_owned(), egui::FontId::proportional(12.0), c.text2, rect.right() - x);
+    job.wrap.max_rows = 1;
+    job.wrap.overflow_character = Some('…');
+    let galley = painter.layout_job(job);
+    painter.galley(egui::pos2(x, rect.center().y + 2.0), galley, c.text2);
+    resp.on_hover_text(desc).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// The headset with clickable callouts to the other pages. Returns the page to open.
+fn hero_callouts(app: &CosmosApp, ui: &mut egui::Ui, hero: egui::Rect, running: bool) -> Option<Tab> {
+    let c = p();
+    let size = (hero.height() * 0.72).min(hero.width() * 0.5);
+    let art = egui::Rect::from_center_size(hero.center() + Vec2::new(0.0, 10.0), Vec2::new(size * 1.05, size));
+    let painter = ui.painter_at(hero);
+    let glow = ui.ctx().animate_bool_with_time(ui.scope_id().with("hero_glow"), running && !app.profile.bypass, 0.4);
+    if glow > 0.0 {
+        for k in 0..12 {
+            painter.circle_filled(art.center(), size * 0.55 - k as f32 * size * 0.04, c.accent.gamma_multiply(0.005 * k as f32 * glow));
+        }
+        if app.visible {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        }
+    }
+    kit::headset(&painter, art, glow, app.started.elapsed().as_secs_f32());
+    let pts = kit::headset_points(art);
+    let g = &app.profile.gaming;
+    let spatial_sub = if !running { "OFF".to_string() } else if app.profile.bypass { "BYPASSED (A/B)".to_string() } else { "ON · 7.1 VIRTUAL SURROUND".to_string() };
+    let foot_sub = if g.footstep_detection && g.enabled { format!("ON · SENSITIVITY {:.0}%", g.footstep_sensitivity * 100.0) } else { "OFF".to_string() };
+    let eq = &app.profile.eq;
+    let eq_sub = if !eq.enabled {
+        "OFF".to_string()
+    } else if eq.bands.iter().all(|b| b.gain_db.abs() < 0.05) && eq.preamp_db.abs() < 0.05 {
+        "FLAT".to_string()
+    } else {
+        format!("{} BANDS ACTIVE", eq.bands.iter().filter(|b| b.gain_db.abs() >= 0.05).count())
+    };
+    let mut go = None;
+    if kit::callout(ui, "co-spatial", pts.band, false, "", "Spatial sound", &spatial_sub, running && !app.profile.bypass) {
+        go = Some(Tab::Spatial);
+    }
+    if kit::callout(ui, "co-eq", pts.right_cup, false, "Right ear", "Equalizer", &eq_sub, false) {
+        go = Some(Tab::Eq);
+    }
+    if kit::callout(ui, "co-foot", pts.left_cup, true, "Footsteps", "Detection", &foot_sub, false) {
+        go = Some(Tab::Gaming);
+    }
+    if kit::callout(ui, "co-test", pts.mic, true, "Listening tests", "Test lab", "CHECK WHAT YOU HEAR", false) {
+        go = Some(Tab::TestLab);
+    }
+    go
+}
+
+fn stat(ui: &mut egui::Ui, label: &str, value: &str, width: f32) {
+    let c = p();
+    egui::Frame::new().fill(c.card).corner_radius(12).inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
+        ui.set_width(width - 32.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.label(RichText::new(label).size(11.0).color(c.text3));

@@ -44,7 +44,7 @@ pub struct PipelineConfig {
 
 impl Default for PipelineConfig {
     fn default() -> Self {
-        Self { source: Source::Capture(String::new()), output: String::new(), sample_rate: 48_000, buffer_frames: None, block: 128, fifo_ms: 10.0 }
+        Self { source: Source::Capture(String::new()), output: String::new(), sample_rate: 48_000, buffer_frames: None, block: 128, fifo_ms: 20.0 }
     }
 }
 
@@ -181,6 +181,13 @@ pub(crate) struct OutputStage {
     pending_gap: bool,
     /// frames of fully silent output while there was no input
     silent_frames: usize,
+    /// the configured cushion; `target` grows above it after dropouts
+    base_target: usize,
+    max_target: usize,
+    /// frames played since the last dropout (to shrink the cushion back slowly)
+    clean_frames: usize,
+    /// fade-in gain after (re)starting to read, so a resumed stream does not click
+    fade: f32,
     rate: usize,
     tel: Arc<Telemetry>,
 }
@@ -204,6 +211,10 @@ impl OutputStage {
             packets_seen: 0,
             pending_gap: false,
             silent_frames: 0,
+            base_target: target,
+            max_target: (rate as usize / 10).max(target), // 100 ms
+            clean_frames: 0,
+            fade: 0.0,
             rate: rate as usize,
             tel,
         }
@@ -216,6 +227,10 @@ impl OutputStage {
             // the FIFO ran dry last time: a real dropout only if the source is still delivering
             if packets != self.packets_seen {
                 self.tel.underruns.fetch_add(1, Ordering::Relaxed);
+                // the source is jitterier than the cushion: make it bigger (up to 100 ms)
+                self.target = (self.target + self.target / 2).min(self.max_target);
+                self.drift.set_target(self.target);
+                self.clean_frames = 0;
             }
             self.pending_gap = false;
         }
@@ -235,7 +250,15 @@ impl OutputStage {
         }
         if self.primed {
             self.drift.update(fill, frames_total);
+            // a minute without dropouts: give back 10 % of the extra cushion (latency)
+            self.clean_frames += frames_total;
+            if self.clean_frames > 60 * self.rate && self.target > self.base_target {
+                self.target = (self.target - (self.target - self.base_target).div_ceil(10)).max(self.base_target);
+                self.drift.set_target(self.target);
+                self.clean_frames = 0;
+            }
         }
+        self.tel.cushion_frames.store(self.target as u32, Ordering::Relaxed);
         let before = self.drift.underruns;
         let mut done = 0;
         while done < frames_total {
@@ -253,6 +276,16 @@ impl OutputStage {
                     }
                     Err(_) => false,
                 });
+                // fade in over ~5 ms after (re)starting
+                if self.fade < 1.0 {
+                    let step = 1.0 / (0.005 * self.rate as f32);
+                    for f in sc.chunks_exact_mut(in_chn) {
+                        self.fade = (self.fade + step).min(1.0);
+                        for v in f {
+                            *v *= self.fade;
+                        }
+                    }
+                }
             } else {
                 sc.fill(0.0); // nothing to play: keep the engine running on silence
             }
@@ -267,6 +300,7 @@ impl OutputStage {
         }
         if self.primed && self.drift.underruns != before {
             self.primed = false; // wait for a full cushion again before reading
+            self.fade = 0.0;
             self.pending_gap = true;
         }
     }
@@ -355,5 +389,52 @@ mod tests {
             st.process(&mut out);
         }
         assert!(tel.underruns.load(Ordering::Relaxed) > 0);
+    }
+
+    /// Like the virtual cable in games: 10 ms packets, but one in 30 arrives a packet late
+    /// (two then come together). The cushion must grow so that, once adapted, nothing drops
+    /// and the output has no sharp jumps.
+    #[test]
+    fn late_packets_stop_clicking_once_the_cushion_has_grown() {
+        let (ctl, engine) = EngineController::create(RATE as f32, 128, Profile::preset(GamingPreset::CompetitiveFps));
+        let (mut prod, cons) = rtrb::RingBuffer::<f32>::new(RATE as usize * IN);
+        let packets = Arc::new(AtomicU64::new(0));
+        let tel = ctl.telemetry.clone();
+        std::mem::forget(ctl);
+        // the shipped 20 ms cushion
+        let mut st = OutputStage::new(cons, engine, IN, 2, CB, RATE, packets.clone(), tel.clone()); // the old 10 ms cushion: must grow
+        let mut out = vec![0.0f32; CB * 2];
+        let mut t = 0usize;
+        let tone = |i: usize| (i as f32 * 2.0 * std::f32::consts::PI * 220.0 / RATE as f32).sin() * 0.3;
+        let mut held = false;
+        let mut run = |st: &mut OutputStage, prod: &mut rtrb::Producer<f32>, t: &mut usize, held: &mut bool, k: usize, out: &mut Vec<f32>| {
+            if k % 30 == 7 {
+                *held = true; // this packet is late
+            } else {
+                let n = if *held { 2 } else { 1 };
+                for _ in 0..n {
+                    push(prod, &packets, CB, tone, t);
+                }
+                *held = false;
+            }
+            st.process(out);
+        };
+        for k in 0..3000 {
+            run(&mut st, &mut prod, &mut t, &mut held, k, &mut out); // 30 s to adapt
+        }
+        let before = tel.underruns.load(Ordering::Relaxed);
+        let mut worst = 0.0f32;
+        let mut prev = [out[out.len() - 2], out[out.len() - 1]];
+        for k in 3000..6000 {
+            run(&mut st, &mut prod, &mut t, &mut held, k, &mut out);
+            for f in out.chunks_exact(2) {
+                worst = worst.max((f[0] - prev[0]).abs()).max((f[1] - prev[1]).abs());
+                prev = [f[0], f[1]];
+            }
+        }
+        let after = tel.underruns.load(Ordering::Relaxed);
+        assert_eq!(after, before, "still dropping after adapting ({before} then {after}); cushion {}", tel.cushion_frames.load(Ordering::Relaxed));
+        // a 220 Hz tone at 0.3 changes by < 0.01 per sample; a click jumps far more
+        assert!(worst < 0.05, "sharp jump {worst}");
     }
 }

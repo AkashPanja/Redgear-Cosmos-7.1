@@ -136,8 +136,9 @@ impl EngineRt {
             self.src_channels = in_ch;
             self.renderer.set_params(&self.profile.spatial, in_ch);
             self.renderer.set_enabled(self.profile.spatial.enabled && !self.profile.bypass);
-            self.telemetry.input_channels.store(in_ch as u32, std::sync::atomic::Ordering::Relaxed);
         }
+        // stream width, published every block (the first block may already match the default)
+        self.telemetry.input_channels.store(in_ch as u32, std::sync::atomic::Ordering::Relaxed);
         let map = self.profile.spatial.input_layout.map(in_ch);
         let mut in_peak = [0.0f32; 8];
         let mut pos = 0;

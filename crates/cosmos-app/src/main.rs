@@ -26,6 +26,8 @@ fn main() -> eframe::Result {
             .with_inner_size([1240.0, 840.0])
             .with_min_inner_size([980.0, 640.0])
             .with_title("Cosmos 7.1")
+            // Cosmos draws its own title bar and window controls
+            .with_decorations(false)
             .with_icon(tray::window_icon())
             .with_visible(!background),
         ..Default::default()

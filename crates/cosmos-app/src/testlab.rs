@@ -239,7 +239,7 @@ pub fn ui(app: &mut CosmosApp, ui: &mut egui::Ui) {
             let stim = &p.trials[t.current];
             let mut marks = Vec::new();
             if let Some((tg, rs)) = t.feedback {
-                marks.push((rs, Color32::from_rgb(240, 200, 80)));
+                marks.push((rs, Color32::from_rgb(0xD9, 0x8E, 0x04)));
                 marks.push((tg, Color32::from_rgb(90, 200, 120)));
             }
             let enabled = t.plays > 0 && t.feedback.is_none();
@@ -262,7 +262,7 @@ pub fn ui(app: &mut CosmosApp, ui: &mut egui::Ui) {
                 }
             }
             if !t.message.is_empty() {
-                ui.colored_label(Color32::from_rgb(240, 90, 80), &t.message);
+                ui.colored_label(Color32::from_rgb(0xC4, 0x2B, 0x1C), &t.message);
             }
         } else {
             results(ui, t);
@@ -296,7 +296,7 @@ fn results(ui: &mut egui::Ui, t: &mut TestLab) {
         }
     });
     ui.label(RichText::new("With 12 trials per system, differences under ~10° or ~15% confusions are within chance. Repeat the test (and on different days) before drawing conclusions.").small());
-    let colors = [Color32::from_rgb(230, 60, 60), Color32::from_rgb(90, 170, 230), Color32::from_rgb(200, 200, 90)];
+    let colors = [Color32::from_rgb(230, 60, 60), Color32::from_rgb(90, 170, 230), Color32::from_rgb(0xD9, 0x8E, 0x04)];
     Plot::new("res_plot").height(280.0).width(420.0).data_aspect(1.0).legend(egui_plot::Legend::default()).show(ui, |pui| {
         pui.line(egui_plot::Line::new("ideal", PlotPoints::new(vec![[-180.0, -180.0], [180.0, 180.0]])).color(Color32::DARK_GRAY));
         for (ci, label) in p.labels.iter().enumerate() {

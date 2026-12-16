@@ -43,6 +43,10 @@ impl DriftCompensator {
     pub fn target_fill(&self) -> usize {
         self.target_fill as usize
     }
+    /// Change the fill the controller steers towards (e.g. a larger jitter cushion).
+    pub fn set_target(&mut self, frames: usize) {
+        self.target_fill = frames as f64;
+    }
 
     /// Start reading afresh after the source was quiet: forget the old samples and the
     /// fill history (the clock-drift estimate is kept).
@@ -82,9 +86,9 @@ impl DriftCompensator {
                 if !next(frame) {
                     self.underruns += 1;
                     frame[..c].copy_from_slice(&self.hist[3 * c..4 * c]);
-                    // fade towards silence on underrun
+                    // glide towards silence on underrun (≈ 4 ms), not a hard cut
                     for v in frame[..c].iter_mut() {
-                        *v *= 0.5;
+                        *v *= 0.995;
                     }
                 }
                 self.push_frame(&frame[..c]);

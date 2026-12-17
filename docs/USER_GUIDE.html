@@ -1,0 +1,56 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cosmos 7.1 — User Guide</title><style>body{font-family:'Segoe UI',system-ui,sans-serif;background:#f2f2f2;color:#1a1a1a;margin:0}
+main{max-width:920px;margin:0 auto;padding:32px 40px 64px;background:#fff;min-height:100vh}
+h1{font-size:34px;margin:8px 0 16px}h2{font-size:24px;margin-top:36px}h3{font-size:19px;margin-top:28px}
+p,li,td{line-height:1.55;font-size:15.5px}pre{background:#1e1e1e;color:#f2f2f2;padding:14px 18px;border-radius:10px;overflow:auto}
+code{background:#f0f0f0;padding:1px 5px;border-radius:4px}pre code{background:none}
+blockquote{margin:16px 0;padding:12px 18px;background:#f6f6f6;border-left:4px solid #e8263c;border-radius:6px}
+table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border-bottom:1px solid #e2e2e2;padding:9px 10px;text-align:left;vertical-align:top}
+th{background:#f6f6f6}.shot img{max-width:100%;border-radius:12px;box-shadow:0 2px 14px rgba(0,0,0,.12)}
+hr{border:none;border-top:1px solid #e2e2e2;margin:32px 0}a{color:#c41f33}</style></head><body><main>
+<h1>Cosmos 7.1 — User Guide</h1>
+<p>Cosmos turns a game's 7.1 surround sound into 3D sound on your headphones, and makes footsteps easier to hear without moving them. It was made for the <strong>RedGear Cosmo 7.1</strong> USB headset after its own software stopped being available, but it works with any headset or headphones on Windows 10 and 11.</p>
+<p class="shot"><img src="images/guide/01-home.jpg" alt="Cosmos Home page"></p>
+<blockquote>Cosmos is an independent, free project. It is not made by or affiliated with RedGear or C-Media. It installs no drivers of its own, and changes no security settings: Secure Boot, Memory Integrity, Defender and anti-cheat (Vanguard, Ricochet, BattlEye) keep working.</blockquote>
+<hr>
+<h2>How it works</h2>
+<pre>Game (7.1)  ──►  CABLE Input (VB-CABLE)  ──►  Cosmos  ──►  your headset (3D stereo)</pre>
+<p>Windows plays the game into a free <strong>virtual 7.1 cable</strong>. Cosmos listens to that cable, places the eight speakers around your head, lifts footsteps, and plays the result on your headset. You need the cable because most USB headsets only accept stereo, so games would otherwise never send 7.1.</p>
+<hr>
+<h2>1. Install the virtual 7.1 cable (once)</h2>
+<ol><li>Download <strong>VB-CABLE Driver Pack</strong> from the official site: <a href="https://vb-audio.com/Cable/">https://vb-audio.com/Cable/</a>. It is free (donationware), signed by its publisher.</li><li>Unzip it, right-click <strong>VBCABLE_Setup_x64.exe</strong> → <strong>Run as administrator</strong> → <strong>Install Driver</strong>.</li><li><strong>Restart Windows.</strong></li></ol>
+<h2>2. Set up Windows sound (once)</h2>
+<p>Press <strong>Win + R</strong>, type <code>mmsys.cpl</code>, press <strong>Enter</strong>. On the <strong>Playback</strong> tab:</p>
+<p><strong>CABLE Input</strong> (the virtual cable):</p>
+<ol><li>Select it and click <strong>Set Default</strong>: it gets a green tick.</li><li>Click <strong>Configure</strong> → choose <strong>7.1 Surround</strong> → <strong>Next</strong> until <strong>Finish</strong>.</li><li><strong>Properties</strong> → <strong>Advanced</strong> → a <strong>48000 Hz</strong> format (e.g. <em>24 bit, 48000 Hz</em>) → <strong>OK</strong>.</li><li><strong>Properties</strong> → <strong>Spatial sound</strong> → <strong>Off</strong>.</li></ol>
+<p><strong>Your headset</strong> (for the RedGear Cosmo: <em>Speakers (USB Audio Device)</em>):</p>
+<ol><li><strong>Properties</strong> → <strong>Advanced</strong> → <strong>48000 Hz</strong>.</li><li><strong>Properties</strong> → <strong>Spatial sound</strong> → <strong>Off</strong>.</li></ol>
+<p>Also turn <strong>off</strong> any surround in other headset software (RedGear / Xear, Dolby Access, DTS Sound Unbound), so the sound is not made 3D twice.</p>
+<h2>3. Install Cosmos</h2>
+<ol><li>Run <strong>Cosmos-7.1-0.1.0-setup.exe</strong>. No administrator rights are needed.</li><li>Windows SmartScreen may say <em>"Windows protected your PC"</em>, because the installer is not code-signed. Click <strong>More info</strong> → <strong>Run anyway</strong>.</li><li>Click through the installer and leave <strong>Launch Cosmos 7.1</strong> ticked.</li></ol>
+<p>Cosmos finds the cable and the headset by itself, turns spatial sound on, and starts with Windows from then on. Closing the window keeps it running in the notification area (the red cat icon next to the clock); click that icon to open it again.</p>
+<h2>4. Set up your game</h2>
+<p>In the game's <strong>audio settings</strong>:</p>
+<ul><li><strong>Speaker setup / output:</strong> <strong>7.1</strong>, <strong>Surround</strong> or <strong>Home theatre</strong>. Not <em>Stereo</em> and not <em>Headphones</em>.</li><li><strong>HRTF / 3D audio / Binaural / Headphone mode:</strong> <strong>Off</strong>. Cosmos does this part.</li><li><strong>Restart the game</strong>: many games only read the speaker setup when they start.</li></ul>
+<p><strong>Check that it worked:</strong> play, then look at <strong>Home → Game audio</strong> (in the row of live numbers). It must say <strong>7.1 surround</strong>.</p>
+<ul><li><strong>Stereo only</strong>: the game is still sending stereo, so nothing can sound behind you. Check the game's speaker setting again, and that <em>CABLE Input</em> is configured as 7.1. Cosmos also shows a yellow notice when this happens.</li><li><strong>silent</strong>: the game is not playing into the cable. Make <em>CABLE Input</em> the default device (step 2) or pick it in the game's audio-device option.</li></ul>
+<hr>
+<h2>The pages</h2>
+<h3>Home</h3>
+<p class="shot"><img src="images/guide/01-home.jpg" alt="Home"></p>
+<ul><li><strong>Spatial sound</strong> switch: turns the 3D processing on and off.</li><li><strong>Sound mode:</strong></li><ul><li><strong>Competitive FPS:</strong> clearest footsteps, explosions tamed, dry room.</li><li><strong>Natural:</strong> balanced, a natural sense of space.</li><li><strong>Cinematic:</strong> full dynamics and a bigger room, for films and story games.</li><li><strong>Custom:</strong> your own settings from the Gaming and Spatial pages.</li></ul><li><strong>Footstep clarity</strong>, <strong>Loud-event control</strong>, <strong>Front / back separation</strong>, <strong>Room</strong>: the everyday adjustments. <em>Front / back separation</em> between <strong>1.2 and 1.5</strong> suits most people. Raise it if sounds behind you seem to come from the front.</li><li><strong>A/B compare:</strong> plain stereo with no processing, to hear the difference.</li><li>The labels around the headset open the matching page.</li><li>Below: live numbers (latency, load, dropouts, game audio, footsteps recognised), level meters for every channel, and the audio routing (which devices Cosmos uses).</li></ul>
+<h3>Spatial sound</h3>
+<p>Where the eight virtual speakers sit around your head (drag them), and how they are rendered: front/back cue strength, width, room, distance, bass and the 3D filter set (HRTF). You can load your own measured HRTF as a <code>.sofa</code> file.</p>
+<h3>Gaming</h3>
+<ul><li><strong>Footstep clarity &amp; dynamics:</strong> lifts quiet, sudden sounds and pushes back steady noise such as rain, wind and engines.</li><li><strong>Footstep detection:</strong> recognises footsteps and lifts just those, on the channels they come from, so their direction is kept. <em>Detection sensitivity</em> sets how readily it reacts.</li><li><strong>Live activity:</strong> what the processing is doing right now.</li></ul>
+<h3>Equalizer</h3>
+<p>A parametric equaliser after the 3D stage, for headphone correction and taste. Drag the points, or use the presets. <strong>Auto preamp</strong> prevents clipping. Changing the EQ never moves sounds.</p>
+<h3>Test lab</h3>
+<p>Blind listening tests: you hear a sound, then click where it came from. Cosmos scores how accurately you place sounds with your settings against a plain reference. Use it to check that a change really helps <em>you</em>. Results can be saved as a CSV file.</p>
+<h3>Settings</h3>
+<ul><li><strong>Startup:</strong> start with Windows, turn spatial sound on automatically, keep running when the window is closed.</li><li><strong>Sound:</strong> follow the Windows volume keys, headset name.</li><li><strong>Advanced:</strong> buffer sizes, turning each processing stage on or off, saving and loading profiles, exporting an HRIR for HeSuVi, and a factory reset.</li></ul>
+<hr>
+<h2>Troubleshooting</h2>
+<table><thead><tr><th>Problem</th><th>What to do</th></tr></thead><tbody><tr><td>No sound at all</td><td>Check <em>CABLE Input</em> is the <strong>default</strong> playback device and the headset is chosen in <strong>Home → Audio routing → Headset output</strong>. Click <strong>Auto-detect</strong>.</td></tr><tr><td>"Game audio: Stereo only"</td><td>Set the game's speakers to <strong>7.1 / Surround</strong>, then restart the game. Check <em>CABLE Input</em> is set to <strong>7.1 Surround</strong> under <strong>Configure</strong>.</td></tr><tr><td>Footsteps behind you sound in front</td><td>First make sure Game audio shows <strong>7.1 surround</strong>. Then raise <strong>Front / back separation</strong> (Home) to about 1.5, and check with the <strong>Test lab</strong>.</td></tr><tr><td>Clicks, crackle or a buzz</td><td>Look at <strong>Dropouts</strong> on Home. A few at start-up are normal. If the number keeps climbing, raise <strong>Settings → Advanced → Sync cushion</strong> (e.g. to 30 ms) (Cosmos already enlarges it by itself after dropouts). Close other audio-heavy apps.</td></tr><tr><td>Sound is doubled or smeared</td><td>Turn off the game's own HRTF/3D headphone mode, Windows <strong>Spatial sound</strong> and the headset software's surround. Only Cosmos should do 3D.</td></tr><tr><td>"…runs at … Hz but Cosmos is set to 48000 Hz"</td><td>Set <strong>both</strong> <em>CABLE Input</em> and the headset to <strong>48000 Hz</strong> (step 2).</td></tr><tr><td>Volume keys do nothing</td><td>Turn on <strong>Settings → Follow Windows volume</strong>.</td></tr><tr><td>Window disappeared</td><td>Cosmos is still running: click the red cat icon in the notification area (next to the clock), or start <em>Cosmos 7.1</em> from the Start menu.</td></tr></tbody></table>
+<p><strong>Uninstall:</strong> <strong>Settings → Apps → Installed apps → Cosmos 7.1 → Uninstall.</strong> VB-CABLE is removed separately: run its setup again as administrator and click <strong>Remove Driver</strong>. After that, set your headset back as the default playback device.</p>
+</main></body></html>

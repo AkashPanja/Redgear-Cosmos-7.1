@@ -29,6 +29,7 @@ AppVersion={#AppVersion}
 AppPublisher=Cosmos 7.1 contributors
 DefaultDirName={autopf}\Cosmos
 DefaultGroupName={#AppName}
+DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=commandline dialog
 ArchitecturesAllowed=x64compatible
@@ -58,10 +59,13 @@ Source: "..\scripts\kit\*"; DestDir: "{app}\scripts\kit"; Flags: ignoreversion
 Source: "..\docs\results\*.md"; DestDir: "{app}\docs\results"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\assets\hrtf\README.md"; DestDir: "{app}\licenses"; DestName: "MIT-KEMAR-HRTF.md"; Flags: ignoreversion
 
+[InstallDelete]
+; older versions put the shortcuts in a "Cosmos 7.1" Start-menu folder
+Type: filesandordirs; Name: "{autoprograms}\{#AppName}"
+
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
-Name: "{group}\Documentation"; Filename: "{app}\docs"
-Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
+; top-level entry: shows directly in Start > All apps and in Start search (uninstall via Settings > Apps)
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "7.1 virtual surround for your headset"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Registry]

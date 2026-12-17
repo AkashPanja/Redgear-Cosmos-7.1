@@ -71,19 +71,26 @@ The footstep figures are ratios, so they cannot improve by playing louder.
 
 ## Quick start (Windows)
 
+**Download:** grab `Cosmos-7.1-<version>-setup.exe` (or the zip with the illustrated guide) from
+the [Releases page](https://github.com/AkashPanja/Redgear-Cosmos-7.1/releases). The full
+step-by-step guide with screenshots is [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
+
 1. Install **VB-Audio Virtual Cable** (free, signed by its publisher). No test mode, no
    Secure Boot change; it works with Vanguard, Ricochet and BattlEye.
    In *Sound settings → Playback*, configure *CABLE Input* as **7.1 Surround**, 48 kHz, and
    make it the default output (or select it in the game).
 2. Set your headset to 48 kHz as well.
-3. Run `Cosmos 7.1`. The Dashboard finds the cable and the headset by itself (**Auto-detect**)
-   and says if the cable is still stereo. Press **Start**.
-4. In games choose speaker / 7.1 output and turn the game's own HRTF off.
-5. Choose **Competitive FPS** in Gaming Mode. Use **Bypass (A/B)** to compare, and the
-   **Test Lab** to check whether it helps *you*.
+3. Run the installer (Windows SmartScreen: *More info → Run anyway*; it is not code-signed),
+   then open **Cosmos 7.1** from Start. It finds the cable and the headset by itself and
+   starts with Windows from then on.
+4. In games choose speaker / 7.1 output and turn the game's own HRTF off. The Home page shows
+   *Game audio: 7.1 surround* when the game really sends 7.1.
+5. Choose **Competitive FPS** in Gaming. Use **A/B** to compare, and the **Test lab** to check
+   whether it helps *you*.
 
-Added latency is about 20 ms: 9.5 ms engine plus a 10 ms sync cushion plus device buffers.
-You can lower the cushion and partition size in Advanced.
+Added latency is about 30 ms: 9.5 ms engine plus a 20 ms sync cushion plus device buffers. The
+cushion grows by itself if the cable delivers audio late (clicks), and shrinks back after a
+minute without problems.
 
 **Reinstalling Windows?** Build a *CosmosKit* folder on a USB stick once
 (`scripts\make-kit.ps1`); afterwards `setup-after-reinstall.cmd` reinstalls Cosmos and the

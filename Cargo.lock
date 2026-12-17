@@ -765,7 +765,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "cosmos-audio",
@@ -785,7 +785,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-audio"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "cosmos-engine",
@@ -796,7 +796,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "cosmos-audio",
@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-dsp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "realfft",
  "serde",
@@ -815,7 +815,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cosmos-dsp",
  "cosmos-gaming",
@@ -827,7 +827,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-eval"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cosmos-engine",
  "realfft",
@@ -835,7 +835,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-gaming"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cosmos-dsp",
  "serde",
@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-spatial"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cosmos-dsp",
  "hdf5-reader",
@@ -1014,8 +1014,6 @@ dependencies = [
 [[package]]
 name = "eframe"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a824764eaf4d7d9752c4642a54c105f0cbe35068823520b0120604b1b15f03fe"
 dependencies = [
  "ahash",
  "bytemuck",

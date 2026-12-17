@@ -29,6 +29,7 @@ fn main() -> eframe::Result {
             // Cosmos draws its own title bar and window controls
             .with_decorations(false)
             .with_icon(tray::window_icon())
+            // log-on start: stay in the tray (needs the eframe patch in vendor/eframe)
             .with_visible(!background),
         ..Default::default()
     };

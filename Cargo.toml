@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 rust-version = "1.85"
@@ -19,3 +19,9 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# eframe 0.38.1 shows the window after its first frame even when the viewport was built with
+# `with_visible(false)`, so a log-on start (`--background`) flashed the window. The vendored copy
+# differs from upstream only in `src/native/epi_integration.rs` (see vendor/eframe/COSMOS-PATCH.md).
+[patch.crates-io]
+eframe = { path = "vendor/eframe" }

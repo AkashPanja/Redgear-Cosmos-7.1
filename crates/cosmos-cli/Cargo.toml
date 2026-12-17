@@ -1,6 +1,6 @@
 [package]
 name = "cosmos-cli"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 license.workspace = true
 description = "Command-line tools for Cosmos: device probe, offline render, evaluation, benchmarks, HeSuVi export, headless run"

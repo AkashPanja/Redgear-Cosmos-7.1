@@ -210,6 +210,58 @@ pub fn value_pill(ui: &mut Ui, text: &str) {
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::new(15.0, semibold()), c.text);
 }
 
+/// Tall vertical boost bar in its own card: drag or click to set, double-click for 0.
+/// `limiting` tells the user that peaks are being held back.
+pub fn boost_bar(ui: &mut Ui, size: Vec2, db: &mut f32, max: f32, limiting: bool) {
+    let c = p();
+    let (card, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().add(egui::Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(10) }.as_shape(card, 16));
+    ui.painter().rect_filled(card, 16.0, c.card);
+    let cx = card.center().x;
+    ui.painter().text(Pos2::new(cx, card.top() + 20.0), Align2::CENTER_TOP, "Boost", FontId::new(15.0, semibold()), c.text);
+
+    let track = Rect::from_min_max(Pos2::new(cx - 15.0, card.top() + 56.0), Pos2::new(cx + 15.0, card.bottom() - 82.0));
+    let mut resp = ui.interact(track.expand2(Vec2::new(18.0, 6.0)), ui.scope_id().with("boost"), Sense::click_and_drag());
+    if resp.double_clicked() {
+        *db = 0.0;
+        resp.mark_changed();
+    } else if resp.dragged() || resp.clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let t = ((track.bottom() - pos.y) / track.height()).clamp(0.0, 1.0);
+            *db = (t * max * 2.0).round() / 2.0; // half-dB steps
+            resp.mark_changed();
+        }
+    }
+    let painter = ui.painter();
+    let t = (*db / max).clamp(0.0, 1.0);
+    let y = egui::lerp(track.bottom()..=track.top(), t);
+    painter.rect_filled(track, 10.0, c.control);
+    if t > 0.0 {
+        let clip = Rect::from_min_max(Pos2::new(track.left(), y), track.max);
+        painter.with_clip_rect(clip.intersect(painter.clip_rect())).rect_filled(track, 10.0, c.accent);
+    }
+    // marks every quarter
+    for k in 0..=4 {
+        let ty = egui::lerp(track.bottom()..=track.top(), k as f32 / 4.0);
+        painter.line_segment([Pos2::new(track.right() + 6.0, ty), Pos2::new(track.right() + 11.0, ty)], Stroke::new(1.0, c.text3));
+    }
+    resp.widget_info(|| egui::WidgetInfo::slider(true, *db as f64, "Boost"));
+    let hot = resp.hovered() || resp.dragged();
+    let handle = Rect::from_center_size(Pos2::new(cx, y), Vec2::new(if hot { 46.0 } else { 42.0 }, 10.0));
+    painter.rect_filled(handle.translate(Vec2::new(0.0, 1.0)), 5.0, Color32::from_black_alpha(40));
+    painter.rect_filled(handle, 5.0, c.ink);
+
+    let value = Rect::from_center_size(Pos2::new(cx, card.bottom() - 48.0), Vec2::new(68.0, 32.0));
+    painter.rect_filled(value, 8.0, c.control);
+    let text = if *db > 0.0 { format!("+{} dB", *db) } else { "Off".to_owned() };
+    painter.text(value.center(), Align2::CENTER_CENTER, text, FontId::new(14.0, semibold()), c.text);
+    if limiting && *db > 0.0 {
+        painter.text(Pos2::new(cx, card.bottom() - 18.0), Align2::CENTER_CENTER, "Limiting", FontId::proportional(11.5), c.caution);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::ResizeVertical)
+        .on_hover_text("Makes everything louder. Loud peaks are held back so they don't distort.\n\"Limiting\" means they are being held back now. Double-click to turn off.");
+}
+
 /// Window-control kinds for the custom title bar.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum WindowButton {
@@ -404,4 +456,54 @@ pub fn headset(painter: &egui::Painter, rect: Rect, glow: f32, t_anim: f32) {
     let pts = vec![mic_from, Pos2::new(cx - 112.0 * s, cy + 96.0 * s), Pos2::new(cx - 88.0 * s, cy + 116.0 * s), Pos2::new(cx - 58.0 * s, cy + 120.0 * s)];
     painter.add(Shape::line(pts, Stroke::new(5.0 * s, shell_hi)));
     painter.circle_filled(Pos2::new(cx - 54.0 * s, cy + 120.0 * s), 6.0 * s, dark);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, PointerButton};
+
+    #[test]
+    fn boost_bar_follows_the_mouse() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, None);
+        let mut db = 0.0f32;
+        let mut time = 0.0;
+        let mut frame = |events: Vec<Event>, dt: f64, db: &mut f32| {
+            time += dt;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 600.0))), time: Some(time), events, ..Default::default() };
+            let mut at = Rect::NOTHING;
+            let _ = ctx.run_ui(raw, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    at = Rect::from_min_size(ui.cursor().min, Vec2::new(88.0, 520.0));
+                    boost_bar(ui, at.size(), db, 12.0, false);
+                });
+            });
+            at
+        };
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+        let card = frame(vec![], 0.1, &mut db);
+        let card = if card.is_positive() { frame(vec![], 0.1, &mut db) } else { card };
+        // the track runs from 56 below the card's top to 82 above its bottom
+        let at = |t: f32| Pos2::new(card.center().x, egui::lerp((card.bottom() - 82.0)..=(card.top() + 56.0), t));
+
+        // click half way up
+        frame(vec![Event::PointerMoved(at(0.5))], 0.1, &mut db);
+        frame(vec![button(at(0.5), true)], 0.05, &mut db);
+        frame(vec![button(at(0.5), false)], 0.05, &mut db);
+        assert_eq!(db, 6.0);
+        // drag to the top and beyond: stops at the maximum
+        frame(vec![button(at(0.5), true)], 1.0, &mut db);
+        frame(vec![Event::PointerMoved(at(0.75))], 0.05, &mut db);
+        assert_eq!(db, 9.0);
+        frame(vec![Event::PointerMoved(at(1.2))], 0.05, &mut db);
+        frame(vec![button(at(1.2), false)], 0.05, &mut db);
+        assert_eq!(db, 12.0);
+        // double-click turns it off
+        frame(vec![Event::PointerMoved(at(0.5))], 1.0, &mut db);
+        for pressed in [true, false, true, false] {
+            frame(vec![button(at(0.5), pressed)], 0.05, &mut db);
+        }
+        assert_eq!(db, 0.0);
+    }
 }

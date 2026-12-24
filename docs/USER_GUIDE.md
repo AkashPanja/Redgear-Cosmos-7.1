@@ -99,6 +99,10 @@ numbers). It must say **7.1 surround**.
 * **Footstep clarity**, **Loud-event control**, **Front / back separation**, **Room**:
   the everyday adjustments. *Front / back separation* between **1.2 and 1.5** suits most
   people. Raise it if sounds behind you seem to come from the front.
+* **Boost** (the tall vertical bar): makes everything up to 12 dB louder. Drag it up; double-click
+  to turn it off. Loud peaks are held back so they do not distort, and *Limiting* appears while
+  that happens. Raise it a little at a time: quiet and loud sounds move closer together, and high
+  volume can harm your hearing.
 * **A/B compare:** plain stereo with no processing, to hear the difference.
 * The labels around the headset open the matching page.
 * Below: live numbers (latency, load, dropouts, game audio, footsteps recognised), level

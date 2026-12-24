@@ -15,11 +15,16 @@ pub struct OutputParams {
     pub limiter_enabled: bool,
     pub ceiling_db: f32,
     pub master_gain_db: f32,
+    /// Audio boost, 0 to [`MAX_BOOST_DB`]. While it is above 0 the limiter is always on.
+    pub boost_db: f32,
 }
+
+/// Largest audio boost (+12 dB is four times the amplitude).
+pub const MAX_BOOST_DB: f32 = 12.0;
 
 impl Default for OutputParams {
     fn default() -> Self {
-        Self { limiter_enabled: true, ceiling_db: -1.0, master_gain_db: 0.0 }
+        Self { limiter_enabled: true, ceiling_db: -1.0, master_gain_db: 0.0, boost_db: 0.0 }
     }
 }
 

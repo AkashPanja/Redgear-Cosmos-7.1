@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 use eframe::egui::{self, Align, Layout, RichText, Vec2};
 
 use cosmos_engine::gaming::GamingPreset;
+use cosmos_engine::profile::MAX_BOOST_DB;
 
 use crate::app::{CosmosApp, SourceKind, Tab};
 use crate::kit::{self, Severity};
@@ -54,8 +55,11 @@ pub fn ui(app: &mut CosmosApp, ui: &mut egui::Ui) {
             })
             .response
             .rect;
-        let hero_w = (ui.available_width()).max(320.0);
-        let (hero, _) = ui.allocate_exact_size(Vec2::new(hero_w, card.height().clamp(520.0, 600.0)), egui::Sense::hover());
+        let h = card.height().clamp(520.0, 600.0);
+        let limiting = app.telemetry().is_some_and(|t| t.limiter_gr_db.load() < -1.0);
+        kit::boost_bar(ui, Vec2::new(88.0, h), &mut app.profile.output.boost_db, MAX_BOOST_DB, limiting);
+        let hero_w = (ui.available_width()).max(240.0);
+        let (hero, _) = ui.allocate_exact_size(Vec2::new(hero_w, h), egui::Sense::hover());
         if let Some(t) = hero_callouts(app, ui, hero, running) {
             go_to = Some(t);
         }
@@ -323,7 +327,7 @@ fn mode_row(ui: &mut egui::Ui, n: usize, g: &str, name: &str, desc: &str, select
 /// The headset with clickable callouts to the other pages. Returns the page to open.
 fn hero_callouts(app: &CosmosApp, ui: &mut egui::Ui, hero: egui::Rect, running: bool) -> Option<Tab> {
     let c = p();
-    let size = (hero.height() * 0.72).min(hero.width() * 0.5);
+    let size = (hero.height() * 0.72).min(hero.width() * 0.37);
     let art = egui::Rect::from_center_size(hero.center() + Vec2::new(0.0, 10.0), Vec2::new(size * 1.05, size));
     let painter = ui.painter_at(hero);
     let glow = ui.ctx().animate_bool_with_time(ui.scope_id().with("hero_glow"), running && !app.profile.bypass, 0.4);
@@ -339,7 +343,7 @@ fn hero_callouts(app: &CosmosApp, ui: &mut egui::Ui, hero: egui::Rect, running: 
     let pts = kit::headset_points(art);
     let g = &app.profile.gaming;
     let spatial_sub = if !running { "OFF".to_string() } else if app.profile.bypass { "BYPASSED (A/B)".to_string() } else { "ON · 7.1 VIRTUAL SURROUND".to_string() };
-    let foot_sub = if g.footstep_detection && g.enabled { format!("ON · SENSITIVITY {:.0}%", g.footstep_sensitivity * 100.0) } else { "OFF".to_string() };
+    let foot_sub = if g.footstep_detection && g.enabled { format!("ON · {:.0}%", g.footstep_sensitivity * 100.0) } else { "OFF".to_string() };
     let eq = &app.profile.eq;
     let eq_sub = if !eq.enabled {
         "OFF".to_string()
@@ -348,6 +352,10 @@ fn hero_callouts(app: &CosmosApp, ui: &mut egui::Ui, hero: egui::Rect, running: 
     } else {
         format!("{} BANDS ACTIVE", eq.bands.iter().filter(|b| b.gain_db.abs() >= 0.05).count())
     };
+    // narrow window: the labels would cover the boost bar (the tabs lead to the same pages)
+    if hero.width() < 580.0 {
+        return None;
+    }
     let mut go = None;
     if kit::callout(ui, "co-spatial", pts.band, false, "", "Spatial sound", &spatial_sub, running && !app.profile.bypass) {
         go = Some(Tab::Spatial);

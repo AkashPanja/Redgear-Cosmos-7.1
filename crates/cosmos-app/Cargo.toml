@@ -1,6 +1,6 @@
 [package]
 name = "cosmos-app"
-version = "0.1.1"
+version = "0.1.2"
 edition.workspace = true
 license.workspace = true
 description = "Cosmos 7.1 desktop application (egui)"

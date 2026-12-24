@@ -765,7 +765,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "cosmos-audio",
@@ -785,7 +785,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-audio"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "cosmos-engine",
@@ -796,7 +796,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "cosmos-audio",
@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-dsp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "realfft",
  "serde",
@@ -815,7 +815,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-engine"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cosmos-dsp",
  "cosmos-gaming",
@@ -827,7 +827,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-eval"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cosmos-engine",
  "realfft",
@@ -835,7 +835,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-gaming"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cosmos-dsp",
  "serde",
@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "cosmos-spatial"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cosmos-dsp",
  "hdf5-reader",

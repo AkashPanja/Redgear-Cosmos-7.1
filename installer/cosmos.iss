@@ -15,7 +15,7 @@
 ; removal option (a backup is made first in any case).
 
 #define AppName "Cosmos 7.1"
-#define AppVersion "0.1.1"
+#define AppVersion "0.1.2"
 #define AppExe "cosmos.exe"
 ; Cross-build output by default; a native Windows build passes /DBinDir=..\target\release
 #ifndef BinDir

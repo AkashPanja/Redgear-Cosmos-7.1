@@ -15,7 +15,7 @@ use cosmos_gaming::GamingProcessor;
 use cosmos_spatial::convolver::FilterSet;
 use cosmos_spatial::BinauralRenderer;
 
-use crate::profile::Profile;
+use crate::profile::{Profile, MAX_BOOST_DB};
 use crate::telemetry::Telemetry;
 
 /// Largest chunk processed at once; host buffers are split into chunks of at most this size.
@@ -45,7 +45,9 @@ pub struct EngineRt {
     eq: ParametricEq,
     limiter: Limiter,
     master: f32,
-    /// Current external volume (linear), ramped towards `telemetry.external_gain_db`.
+    /// Audio boost (linear, >= 1).
+    boost: f32,
+    /// Current external volume x boost (linear), ramped towards its target.
     ext_gain: f32,
     src_channels: usize,
     telemetry: Arc<Telemetry>,
@@ -64,6 +66,7 @@ impl EngineRt {
             eq: ParametricEq::new(sample_rate, &profile.eq),
             limiter: Limiter::new(sample_rate, profile.output.ceiling_db, 1.5, 80.0),
             master: 1.0,
+            boost: 1.0,
             ext_gain: 1.0,
             src_channels: 8,
             profile: Box::new(profile),
@@ -91,7 +94,10 @@ impl EngineRt {
         self.renderer.set_params(&p.spatial, self.src_channels);
         self.renderer.set_enabled(p.spatial.enabled && !p.bypass);
         self.eq.set_params(&p.eq);
-        self.limiter.enabled = p.output.limiter_enabled;
+        let boost_db = p.output.boost_db.clamp(0.0, MAX_BOOST_DB);
+        self.boost = db_to_lin(boost_db);
+        // a boost without a limiter would clip on every loud sound
+        self.limiter.enabled = p.output.limiter_enabled || boost_db > 0.0;
         self.limiter.set_ceiling_db(p.output.ceiling_db);
         self.master = db_to_lin(p.output.master_gain_db.clamp(-40.0, 12.0));
     }
@@ -194,9 +200,10 @@ impl EngineRt {
         if !bypass {
             self.eq.process(&mut self.out);
         }
-        // external volume (Windows volume of the cable), ramped over the chunk to avoid clicks
+        // external volume (Windows volume of the cable) and boost, ramped over the chunk to
+        // avoid clicks; the limiter below catches the peaks
         let ext_db = self.telemetry.external_gain_db.load();
-        let target = if ext_db <= -100.0 { 0.0 } else { db_to_lin(ext_db.min(12.0)) };
+        let target = if ext_db <= -100.0 { 0.0 } else { db_to_lin(ext_db.min(12.0)) * self.boost };
         let (from, to) = (self.ext_gain, target);
         self.ext_gain = target;
         if self.master != 1.0 || from != 1.0 || to != 1.0 {

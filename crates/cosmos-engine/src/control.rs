@@ -226,6 +226,33 @@ mod tests {
         assert!(ctl.telemetry.cpu_load.load() >= 0.0);
     }
 
+    /// Quiet sound gets louder by the boost; loud sound stays under the ceiling, even when the
+    /// user switched the limiter off; mute stays silent.
+    #[test]
+    fn boost_lifts_quiet_sound_without_clipping() {
+        let peak = |amp: f32, boost_db: f32, ext_db: f32| {
+            let mut prof = Profile::reference_downmix();
+            prof.output.limiter_enabled = false;
+            prof.output.boost_db = boost_db;
+            let (mut ctl, mut rt) = EngineController::create(48_000.0, 128, prof);
+            ctl.wait_ready();
+            ctl.telemetry.external_gain_db.store(ext_db);
+            let frames = 9600;
+            let input: Vec<f32> = (0..frames * 2).map(|i| amp * (std::f32::consts::TAU * 440.0 * (i / 2) as f32 / 48_000.0).sin()).collect();
+            let mut out = vec![0.0f32; frames * 2];
+            rt.process_interleaved(&input, 2, &mut out, 2);
+            out[frames..].iter().fold(0.0f32, |a, v| a.max(v.abs()))
+        };
+        let (plain, boosted) = (peak(0.05, 0.0, 0.0), peak(0.05, 12.0, 0.0));
+        let lift = 20.0 * (boosted / plain).log10();
+        assert!((lift - 12.0).abs() < 0.1, "lift {lift}");
+        let ceiling = 10f32.powf(-1.0 / 20.0);
+        assert!(peak(0.9, 12.0, 0.0) <= ceiling + 1e-4);
+        assert_eq!(peak(0.9, 12.0, -120.0), 0.0);
+        // out-of-range values from a hand-edited profile are held to the maximum
+        assert!((peak(0.05, 60.0, 0.0) - boosted).abs() < 1e-4);
+    }
+
     #[test]
     fn stereo_input_and_bypass() {
         let mut prof = Profile::reference_downmix();
